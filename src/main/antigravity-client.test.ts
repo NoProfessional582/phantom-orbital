@@ -372,13 +372,23 @@ describe('AntigravityClient with ChatController', () => {
     expect(chatMissing.snapshot.busy).toBe(false)
   })
 
-  test('permission scenario always replies with reject_once and never allow', async () => {
+  test('permission scenario pauses for an approval card and delivers user decision', async () => {
     const client = createClient()
     const chat = new ChatController(client, () => {})
 
-    await chat.submit('request permission')
+    const submitPromise = chat.submit('request permission')
+    await waitUntil(() => chat.snapshot.state === 'approval')
+
+    const card = chat.snapshot.approval!
+    expect(card).toBeDefined()
+    expect(card.action).toContain('rm -rf /tmp/synthetic-example')
+    expect(readLog().filter((m) => m.method === undefined && typeof m.id === 'string')).toHaveLength(0)
+
+    await chat.respondApproval({ id: card.id, choice: 'deny' })
+    await submitPromise
 
     expect(chat.snapshot.state).toBe('idle')
+    expect(chat.snapshot.approval).toBeUndefined()
     expect(chat.snapshot.answer).toBe('Permission outcome: deny.')
 
     const log = readLog()

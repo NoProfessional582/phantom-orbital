@@ -153,23 +153,72 @@ async function handlePrompt(id, params) {
     return
   }
 
+  if (lower.includes('permission-foreign')) {
+    const reply = await sendAgentRequest('session/request_permission', {
+      sessionId: 'foreign-session',
+      toolCall: {
+        toolCallId: 'perm-foreign',
+        name: 'run_command',
+        kind: 'execute',
+        title: 'Foreign command',
+        status: 'pending',
+        rawInput: { CommandLine: 'echo foreign' }
+      },
+      options: [
+        { optionId: 'allow', kind: 'allow_once', name: 'Allow once' },
+        { optionId: 'deny', kind: 'reject_once', name: 'Deny' }
+      ]
+    })
+    const outcome = reply?.result?.outcome
+    const label = outcome?.outcome === 'selected' ? String(outcome.optionId) : String(outcome?.outcome ?? 'unknown')
+    sendUpdate(sessionId, {
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: `Foreign permission outcome: ${label}.` }
+    })
+    sendResult(id, { stopReason: 'end_turn', usage: { inputTokens: 6, outputTokens: 6 } })
+    return
+  }
+
   if (lower.includes('permission')) {
+    const isAlwaysOnly = lower.includes('permission-always')
+    const isNoAllowOnce = lower.includes('permission-no-allow-once')
+    const isLong = lower.includes('permission-long')
     const toolCall = {
       toolCallId: 'perm-1',
       name: 'run_command',
       kind: 'execute',
       title: 'Run command',
       status: 'pending',
-      rawInput: { command: 'rm -rf /tmp/synthetic-example' }
+      rawInput: isLong
+        ? { CommandLine: `echo ${'x'.repeat(2500)}` }
+        : { command: 'rm -rf /tmp/synthetic-example' }
     }
+    const options = isAlwaysOnly
+      ? [
+          { optionId: 'allow-always', kind: 'allow_always', name: 'Allow always' },
+          { optionId: 'deny-always', kind: 'reject_always', name: 'Reject always' }
+        ]
+      : isNoAllowOnce
+        ? [
+            { optionId: 'allow-always', kind: 'allow_always', name: 'Allow always' },
+            { optionId: 'deny', kind: 'reject_once', name: 'Deny' }
+          ]
+        : isLong
+          ? [
+              { optionId: 'allow-always', kind: 'allow_always', name: 'Allow always' },
+              { optionId: 'allow', kind: 'allow_once', name: 'Allow once' },
+              { optionId: 'deny-always', kind: 'reject_always', name: 'Reject always' },
+              { optionId: 'deny', kind: 'reject_once', name: 'Deny' }
+            ]
+          : [
+              { optionId: 'allow', kind: 'allow_once', name: 'Allow once' },
+              { optionId: 'deny', kind: 'reject_once', name: 'Deny' }
+            ]
     sendUpdate(sessionId, { sessionUpdate: 'tool_call', ...toolCall })
     const reply = await sendAgentRequest('session/request_permission', {
       sessionId,
       toolCall,
-      options: [
-        { optionId: 'allow', kind: 'allow_once', name: 'Allow once' },
-        { optionId: 'deny', kind: 'reject_once', name: 'Deny' }
-      ]
+      options
     })
     const outcome = reply?.result?.outcome
     const label = outcome?.outcome === 'selected' ? String(outcome.optionId) : String(outcome?.outcome ?? 'unknown')
