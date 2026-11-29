@@ -36,9 +36,40 @@ test('a custom persona, user and OpenAI-compatible harness are read from orb.con
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
+test('Antigravity settings use safe defaults and preserve model-specific effort behavior', () => {
+  const parseHarness = (harness: Record<string, unknown>) => {
+    const root = project({ 'orb.config.json': { harness }, 'personas/megan/persona.json': { name: 'Megan', wakePhrase: 'Hey Megan' } })
+    try { return loadConfig(root, {}).harness } finally { rmSync(root, { recursive: true, force: true }) }
+  }
+  expect(parseHarness({ type: 'antigravity' })).toEqual({ type: 'antigravity', command: 'agy', model: 'gemini-4-hydrogen', effort: 'medium', mode: 'auto', workspace: undefined, sendPersonality: true })
+  expect(parseHarness({ type: 'antigravity', effort: 'low' })).toMatchObject({ model: 'gemini-4-hydrogen', effort: 'low' })
+  expect(parseHarness({ type: 'antigravity', model: 'gemini-3.8-flash-low' })).toMatchObject({ model: 'gemini-3.8-flash-low', effort: undefined })
+  expect(parseHarness({ type: 'antigravity', model: 'gemini-3.8-flash', effort: 'high' })).toMatchObject({ model: 'gemini-3.8-flash', effort: 'high' })
+})
+
+test('Antigravity settings round-trip when configured', () => {
+  const root = project({ 'orb.config.json': { harness: { type: 'antigravity', command: '/opt/agy', model: 'gemini-3.8-flash-low', effort: 'xhigh', mode: 'accept-edits', workspace: 'work/agy', sendPersonality: false } }, 'personas/megan/persona.json': { name: 'Megan', wakePhrase: 'Hey Megan' } })
+  try {
+    expect(loadConfig(root, {}).harness).toEqual({ type: 'antigravity', command: '/opt/agy', model: 'gemini-3.8-flash-low', effort: 'xhigh', mode: 'accept-edits', workspace: 'work/agy', sendPersonality: false })
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test.each([
+  [{ mode: 'unsafe' }, /harness\.mode/],
+  [{ effort: 'extreme' }, /harness\.effort/],
+  [{ model: 'model with spaces' }, /harness\.model/],
+  [{ model: 'model/path' }, /harness\.model/],
+  [{ command: 'agy\n--unsafe' }, /harness\.command/],
+  [{ command: 'agy.cmd' }, /harness\.command/],
+  [{ command: 'agy.BAT' }, /harness\.command/]
+])('rejects invalid Antigravity settings %#', (settings, message) => {
+  const root = project({ 'orb.config.json': { harness: { type: 'antigravity', ...settings } }, 'personas/megan/persona.json': { name: 'Megan', wakePhrase: 'Hey Megan' } })
+  try { expect(() => loadConfig(root, {})).toThrow(message) } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
 test.each([
   [{ harness: { type: 'openai', endpoint: 'https://x.test/v1', model: 'm', apiKey: 'sk-inline' } }, /not in orb.config.json/],
-  [{ harness: { type: 'other' } }, /harness.type/],
+  [{ harness: { type: 'other' } }, /hermes.*openai.*antigravity/],
   [{ harness: { type: 'hermes', profile: '../default' } }, /harness.profile/]
 ])('rejects unsafe or unknown settings %#', (config, message) => {
   const root = project({ 'orb.config.json': config, 'personas/megan/persona.json': { name: 'Megan', wakePhrase: 'Hey Megan' } })
