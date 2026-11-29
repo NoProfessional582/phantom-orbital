@@ -1,6 +1,6 @@
 import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, powerMonitor, screen, session, Tray } from 'electron'
-import { readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { dragPosition } from './window-position'
 import { previewState } from './preview-state'
 import { chatHit, validGeometry, type ChatHitGeometry } from './chat-hit'
@@ -8,6 +8,7 @@ import { ChatController } from './chat-controller'
 import { HermesClient } from './hermes-client'
 import { hermesSettings } from './hermes-settings'
 import { OpenAiClient } from './openai-client'
+import { AntigravityClient } from './antigravity-client'
 import { loadConfig, personaMessage, personalityPrompt, type OrbConfig } from './orb-config'
 import { SidecarClient } from './sidecar-client'
 import { VoiceController } from './voice-controller'
@@ -38,6 +39,7 @@ let pointerStart = { x: 0, y: 0 }, windowStart = { x: 0, y: 0 }
 let reminders: Reminder[] = []
 let reminderInbox: ReminderInbox | undefined
 let background: BackgroundWatch | undefined
+let antigravity: AntigravityClient | undefined
 const hasOutput = (s: ChatSnapshot) => !!(s.user || s.answer || s.notice || s.approval || voice?.snapshot.notice || reminders.length)
 
 if (uiPreview) app.setPath('userData', join(process.cwd(), '.cache/ui-preview-userdata'))
@@ -87,7 +89,21 @@ function chatClient(config: OrbConfig): ConstructorParameters<typeof ChatControl
     else if (harness.apiKeyFile) key = readFileSync(harness.apiKeyFile, 'utf8').trim()
     return new OpenAiClient(harness.endpoint, harness.model, key, harness.sendPersonality ? personalityPrompt(config) : '')
   }
-  if (harness.type === 'antigravity') throw new Error('Antigravity backend is not wired yet')
+  if (harness.type === 'antigravity') {
+    const workspace = harness.workspace
+      ? resolve(app.getAppPath(), harness.workspace)
+      : join(app.getPath('userData'), 'antigravity-workspace')
+    mkdirSync(workspace, { recursive: true })
+    antigravity = new AntigravityClient({
+      command: harness.command,
+      workspace,
+      model: harness.model,
+      effort: harness.effort,
+      mode: harness.mode,
+      system: harness.sendPersonality ? personalityPrompt(config) : ''
+    })
+    return antigravity
+  }
   // Hermes owns the personality (its profile's SOUL.md); Orb only relays.
   const settings = hermesSettings(harness)
   return new HermesClient(settings.endpoint, settings.key, fetch, false)
@@ -254,7 +270,7 @@ function toggleInput() {
   chat.toggleInput()
   if (chat.snapshot.inputOpen) { win.show(); win.focus() }
 }
-app.on('will-quit', () => { globalShortcut.unregisterAll(); reminderInbox?.stop(); background?.stop() })
+app.on('will-quit', () => { globalShortcut.unregisterAll(); reminderInbox?.stop(); background?.stop(); antigravity?.dispose() })
 let quitting = false
 app.on('before-quit', event => {
   if (!quitting && sidecar?.pid) {
