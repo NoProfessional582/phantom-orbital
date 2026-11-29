@@ -174,7 +174,7 @@ export class ChatController {
             this.finish('cancelled')
             return
           case 'run.failed': case 'run.interrupted':
-            // orb_notice comes only from Orb's own OpenAI adapter, never from Hermes.
+            // orb_notice comes only from Orb's own adapters, never from Hermes.
             this.finish(data.event === 'run.failed' ? 'failed' : 'interrupted', undefined, typeof data.orb_notice === 'string' ? data.orb_notice.slice(0, 300) : undefined)
             return
         }
