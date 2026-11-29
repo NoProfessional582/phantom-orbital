@@ -2,7 +2,10 @@ import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { expect, test } from 'vitest'
 
-test('main launches token-authenticated loopback sidecar offline and owns shutdown', async () => {
+// Lifecycle tests that start the sidecar require its Windows-only Python executable.
+const windowsOnly = test.skipIf(process.platform !== 'win32')
+
+windowsOnly('main launches token-authenticated loopback sidecar offline and owns shutdown', async () => {
   expect(existsSync('src/main/sidecar-client.ts'), 'sidecar lifecycle not implemented').toBe(true)
   const { SidecarClient } = await import('./sidecar-client')
   const events: Record<string, unknown>[] = []
@@ -26,7 +29,7 @@ test('missing isolated Python fails without blocking shutdown or starting anothe
   expect(client.pid).toBeUndefined()
 })
 
-test('sidecar death can restart locally, and a restart that comes up resets the attempt limit', async () => {
+windowsOnly('sidecar death can restart locally, and a restart that comes up resets the attempt limit', async () => {
   const { SidecarClient } = await import('./sidecar-client')
   let deaths = 0
   const client = new SidecarClient(resolve('sidecar'), () => {}, () => { deaths++ }, false, resolve('.cache/m5-client/voice-profile.json'))

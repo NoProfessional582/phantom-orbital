@@ -7,6 +7,8 @@ import { ChatController } from './chat-controller'
 import { VoiceController } from './voice-controller'
 import { speechChunks, SPEECH_FRAME_BYTES } from './speech-text'
 
+// These integration tests launch the Windows-only sidecar interpreter.
+const windowsOnly = test.skipIf(process.platform !== 'win32')
 const response = readFileSync('sidecar/tests/fixtures/speech-cutoff.txt', 'utf8').replace(/\r\n/g, '\n').trim()
 type Event = Record<string, unknown>
 
@@ -40,7 +42,7 @@ function probe(real = false) {
     } }
 }
 
-test('gated backend streams first synthesis AND sample writer before completion, then complete ordered 907-character reply', async () => {
+windowsOnly('gated backend streams first synthesis AND sample writer before completion, then complete ordered 907-character reply', async () => {
   expect(response.replace(/\s+/g, ' ').length).toBe(907)
   const local = probe(process.env.ORB_REAL_SPEECH === '1')
   let release!: () => void, voice: VoiceController
@@ -87,7 +89,7 @@ test('gated backend streams first synthesis AND sample writer before completion,
   } finally { release(); await local.close() }
 }, 180_000)
 
-test('actual sample-writer cancellation discards remaining queued/stale output', async () => {
+windowsOnly('actual sample-writer cancellation discards remaining queued/stale output', async () => {
   const local = probe(process.env.ORB_REAL_SPEECH === '1')
   try {
     await local.wait(e => e.type === 'ready')
