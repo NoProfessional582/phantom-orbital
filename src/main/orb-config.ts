@@ -12,6 +12,7 @@ export interface Persona { name: string; wakePhrase: string; personality: string
 export type HarnessConfig =
   | { type: 'hermes'; endpoint?: string; home?: string; profile?: string }
   | { type: 'openai'; endpoint: string; model: string; apiKeyEnv?: string; apiKeyFile?: string; sendPersonality: boolean }
+  | { type: 'antigravity'; command: string; model: string; effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'; mode: 'default' | 'accept-edits' | 'auto' | 'plan'; workspace?: string; sendPersonality: boolean }
 export interface OrbConfig { user: { name: string }; persona: Persona; harness: HarnessConfig; speakerFilter: boolean }
 
 export const DEFAULT_MESSAGES: PersonaMessages = {
@@ -102,7 +103,30 @@ function harness(raw: Record<string, unknown>): HarnessConfig {
       sendPersonality: raw.sendPersonality === undefined ? true : raw.sendPersonality === true
     }
   }
-  fail('harness.type must be "hermes" or "openai"')
+  if (type === 'antigravity') {
+    const command = text(raw.command, 'harness.command', 300, 'agy')
+    if (/\.(?:cmd|bat)$/i.test(command)) fail('harness.command cannot be a .cmd or .bat shim; point it at agy or agy.exe')
+    const model = text(raw.model, 'harness.model', 100, 'gemini-4-hydrogen')
+    if (!/^[A-Za-z0-9._-]{1,100}$/.test(model)) fail('harness.model may contain only letters, digits, ., _ and -')
+    const effortValues = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+    let effort: typeof effortValues[number] | undefined
+    if (raw.effort === undefined) effort = raw.model === undefined ? 'medium' : undefined
+    else if (typeof raw.effort === 'string' && (effortValues as readonly string[]).includes(raw.effort)) effort = raw.effort as typeof effortValues[number]
+    else fail('harness.effort must be low, medium, high, xhigh or max')
+    const modeValues = ['default', 'accept-edits', 'auto', 'plan'] as const
+    const mode = raw.mode === undefined ? 'auto' : raw.mode
+    if (typeof mode !== 'string' || !(modeValues as readonly string[]).includes(mode)) fail('harness.mode must be default, accept-edits, auto or plan')
+    return {
+      type,
+      command,
+      model,
+      effort,
+      mode: mode as typeof modeValues[number],
+      workspace: raw.workspace === undefined ? undefined : text(raw.workspace, 'harness.workspace', 300),
+      sendPersonality: raw.sendPersonality === undefined ? true : raw.sendPersonality === true
+    }
+  }
+  fail('harness.type must be "hermes", "openai" or "antigravity"')
 }
 
 /** Reads orb.config.json from the app root (or ORB_CONFIG). Missing file means the bundled Megan persona on Hermes. */

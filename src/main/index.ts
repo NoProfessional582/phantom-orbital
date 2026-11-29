@@ -87,6 +87,7 @@ function chatClient(config: OrbConfig): ConstructorParameters<typeof ChatControl
     else if (harness.apiKeyFile) key = readFileSync(harness.apiKeyFile, 'utf8').trim()
     return new OpenAiClient(harness.endpoint, harness.model, key, harness.sendPersonality ? personalityPrompt(config) : '')
   }
+  if (harness.type === 'antigravity') throw new Error('Antigravity backend is not wired yet')
   // Hermes owns the personality (its profile's SOUL.md); Orb only relays.
   const settings = hermesSettings(harness)
   return new HermesClient(settings.endpoint, settings.key, fetch, false)
