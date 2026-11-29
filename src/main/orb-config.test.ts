@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
@@ -19,6 +19,16 @@ test('the bundled Megan persona loads with her accepted voice tuning', () => {
   expect(config.persona.wakePhrase).toBe('Hey Megan')
   expect(config.persona.voice).toEqual({ model: 'en_US-amy-medium', lengthScale: 0.7, noiseScale: 0.5, noiseW: 0.8, volume: 0.65 })
   expect(config.persona.personality).toContain('{{user}}')
+})
+
+test('every harness example in orb.config.example.json is accepted by loadConfig', () => {
+  const examples = JSON.parse(readFileSync(join(process.cwd(), 'orb.config.example.json'), 'utf8'))._examples as Record<string, Record<string, unknown>>
+  for (const [name, harness] of Object.entries(examples)) {
+    const root = project({ 'orb.config.json': { persona: join(process.cwd(), 'personas', 'megan'), harness } })
+    try {
+      expect(loadConfig(root, {}).harness, name).toMatchObject(harness)
+    } finally { rmSync(root, { recursive: true, force: true }) }
+  }
 })
 
 test('a custom persona, user and OpenAI-compatible harness are read from orb.config.json', () => {

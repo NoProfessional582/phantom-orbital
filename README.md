@@ -2,7 +2,7 @@
 
 <p align="center"><img src="docs/phantom-orbital.gif" width="320" alt="Phantom Orbital cycling through idle, listening, thinking and speaking"></p>
 
-Phantom Orbital Assistant is a small floating orb for Windows 11 that you talk to. It is a thin voice and text front end for an AI agent you already run: [Hermes](https://github.com/NousResearch/hermes-agent), OpenClaw, Ollama, LM Studio or any OpenAI-compatible server.
+Phantom Orbital Assistant is a small floating orb for Windows 11 that you talk to. It is a thin voice and text front end for an AI agent you already run: [Hermes](https://github.com/NousResearch/hermes-agent), Antigravity, OpenClaw, Ollama, LM Studio or any OpenAI-compatible server.
 
 - Type, hold **Ctrl+Shift+Space** to talk, or say a wake phrase ("Hey Megan").
 - Speech recognition, wake word, speaker check and the spoken reply all run **locally**. Audio never leaves your PC; only the final transcript text goes to your agent.
@@ -10,7 +10,7 @@ Phantom Orbital Assistant is a small floating orb for Windows 11 that you talk t
 - Optional speaker filter: with `speakerFilter` on, only your enrolled voice is accepted (a convenience filter, not security). It is off by default.
 - The personality, name, wake phrase and voice come from a swappable **persona pack**. The included persona is Megan.
 
-Orbital keeps the client deliberately thin: your agent owns reasoning, tools and permissions. With Hermes, Orbital shows Hermes's own approval requests as Approve once / Deny cards; it never approves anything by voice.
+Orbital keeps the client deliberately thin: your agent owns reasoning, tools and permissions. With Hermes and Antigravity, Orbital shows approval requests as Approve once / Deny cards; it never approves anything by voice.
 
 ## Requirements
 
@@ -85,6 +85,28 @@ Restart Orbital after editing. If something in the file is invalid, Orbital star
 - `endpoint` overrides the address, but it must still be on `127.0.0.1`.
 - Hermes keeps the personality itself, in the profile's `SOUL.md`; see [Personas](#personas).
 
+### Antigravity CLI
+
+```json
+"harness": {
+  "type": "antigravity",
+  "command": "agy",
+  "model": "gemini-4-hydrogen",
+  "effort": "medium",
+  "mode": "auto",
+  "sendPersonality": true
+}
+```
+
+- Install the Antigravity CLI (`agy`) and sign in once by running `agy` in a terminal.
+- Orbital starts `agy acp` and keeps it running in the background while Orbital is open. The conversation stays in memory until **New conversation** or restart.
+- `command` is `agy` by default. Put `agy.exe` on `PATH` or set its full path here; `.cmd` and `.bat` shims are not supported.
+- `model` defaults to `"gemini-4-hydrogen"`. Run `agy models` to list options, or choose `"gemini-3.8-flash"` for faster voice replies. `effort` can be `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`; it defaults to `"medium"` when `model` is omitted. If you choose a model without setting effort, Orbital leaves that model's reasoning setting alone.
+- `mode` defaults to `"auto"`: workspace edits and sandboxed or safe reversible commands run automatically, while edits outside the workspace and irreversible commands still ask for approval. If `auto` is unavailable, Orbital uses the more cautious `"default"` mode. You can also choose `"default"`, `"accept-edits"` or `"plan"`; there is no skip-permissions option.
+- `workspace` defaults to the dedicated `%APPDATA%/phantom-orbital/antigravity-workspace` folder, created for Orbital. Set it to another path to use a different working folder; relative paths are resolved from the project folder.
+- `sendPersonality` defaults to `true` and appends the persona's `personality.md` to Antigravity's system prompt. See [personality.md](#personalitymd).
+- Approval cards offer **Approve once** or **Deny**. They work like Hermes approvals and can never be accepted by voice. Background tasks are Hermes-only.
+
 ### OpenClaw, Ollama, LM Studio and other OpenAI-compatible servers
 
 ```json
@@ -151,6 +173,7 @@ Plain text describing who the assistant is. `{{name}}` and `{{user}}` are filled
 
   Then review `soul.md` and paste it into `<HERMES_HOME>\profiles\<profile>\SOUL.md`. Back up the old file first; Orbital never edits Hermes files itself.
 - **OpenAI-compatible:** sent automatically when `sendPersonality` is true.
+- **Antigravity:** appended to the system prompt when `sendPersonality` is true (the default); set it to `false` if Antigravity already has its own instructions.
 
 ### Make your own persona
 
@@ -209,6 +232,7 @@ sidecar\.venv\Scripts\python.exe -m pytest sidecar/tests   # Python tests
 $env:ORB_TEST_LOCAL_MODELS='1'; sidecar\.venv\Scripts\python.exe -m pytest sidecar/tests   # also real local models
 npm run typecheck
 node scripts/mock-hermes.mjs                               # fake Hermes server for manual testing
+node scripts/fake-agy.mjs                                  # fake Antigravity ACP server for tests
 ```
 
 To regenerate the README animation, see `scripts/readme-gif/README.md`.
