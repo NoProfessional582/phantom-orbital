@@ -22,6 +22,24 @@ interface ManagedProcess {
   conn: AcpConnection
 }
 
+type PermissionOutcome =
+  | { outcome: { outcome: 'selected'; optionId: string } }
+  | { outcome: { outcome: 'cancelled' } }
+
+interface PermissionOption {
+  optionId: string
+  kind: string
+}
+
+interface PendingPermission {
+  requestId: string
+  runId: string
+  proc: ManagedProcess
+  allowOptionId: string
+  rejectOptionId: string
+  resolve: (result: PermissionOutcome) => void
+}
+
 interface Run {
   id: string
   text: string
@@ -40,7 +58,64 @@ interface Run {
 
 const MAX_RUNS = 10
 const DEFAULT_CANCEL_GRACE_MS = 10_000
+const MAX_APPROVAL_COMMAND_LEN = 2000
 const METHOD_NOT_FOUND = -32601
+
+async function flushMicrotasks(): Promise<void> {
+  for (let i = 0; i < 4; i++) {
+    await Promise.resolve()
+  }
+}
+
+function nonEmptyString(value: unknown): string {
+  return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : ''
+}
+
+function findPermissionOptions(params: unknown): { allowOnce?: PermissionOption; rejectOnce?: PermissionOption } {
+  const rawOptions =
+    params && typeof params === 'object' && Array.isArray((params as Record<string, unknown>).options)
+      ? ((params as Record<string, unknown>).options as unknown[])
+      : []
+  let allowOnce: PermissionOption | undefined
+  let rejectOnce: PermissionOption | undefined
+  for (const opt of rawOptions) {
+    if (!opt || typeof opt !== 'object') continue
+    const rec = opt as Record<string, unknown>
+    if (typeof rec.optionId !== 'string' || !rec.optionId || typeof rec.kind !== 'string') continue
+    if (rec.kind === 'allow_once' && !allowOnce) {
+      allowOnce = { optionId: rec.optionId, kind: rec.kind }
+    } else if (rec.kind === 'reject_once' && !rejectOnce) {
+      rejectOnce = { optionId: rec.optionId, kind: rec.kind }
+    }
+  }
+  return { allowOnce, rejectOnce }
+}
+
+function describePermissionAction(toolCall: unknown): string {
+  const tc = toolCall && typeof toolCall === 'object' ? (toolCall as Record<string, unknown>) : undefined
+  const rawInput =
+    tc?.rawInput && typeof tc.rawInput === 'object' ? (tc.rawInput as Record<string, unknown>) : undefined
+
+  const title = nonEmptyString(tc?.title)
+  const name = nonEmptyString(tc?.name)
+  const kind = nonEmptyString(tc?.kind)
+  const detail =
+    nonEmptyString(rawInput?.CommandLine) ||
+    nonEmptyString(rawInput?.command) ||
+    nonEmptyString(rawInput?.cmd) ||
+    nonEmptyString(rawInput?.TargetFile) ||
+    nonEmptyString(rawInput?.path) ||
+    nonEmptyString(rawInput?.file_path)
+
+  const head = title || name || kind
+  const description =
+    head && detail && !head.includes(detail) ? `${head}: ${detail}` : detail || head || 'Antigravity action'
+
+  if (description.length > MAX_APPROVAL_COMMAND_LEN) {
+    return `${description.slice(0, MAX_APPROVAL_COMMAND_LEN - 1)}…`
+  }
+  return description
+}
 
 function safeKill(child: ChildProcess): void {
   try {
@@ -101,6 +176,8 @@ export class AntigravityClient {
   private sessionGeneration = 0
 
   private readonly runs = new Map<string, Run>()
+  private readonly pendingPermissions = new Map<string, PendingPermission>()
+  private permissionSeq = 0
   private activeRun?: Run
 
   constructor(options: AntigravityClientOptions) {
@@ -195,17 +272,63 @@ export class AntigravityClient {
     const run = this.runs.get(id)
     if (!run || run.done) return
     run.stopRequested = true
-    if (run.sessionId && this.proc) {
+    if (this.cancelPendingPermissions((p) => p.runId === run.id)) {
+      // Let AcpConnection send the cancelled permission reply before session/cancel.
+      await flushMicrotasks()
+    }
+    if (!run.done && run.sessionId && this.proc) {
       this.proc.conn.notify('session/cancel', { sessionId: run.sessionId })
     }
-    if (!run.cancelTimer) {
+    if (!run.done && !run.cancelTimer) {
       run.cancelTimer = setTimeout(() => {
         if (run.done) return
+        this.cancelPendingPermissions((p) => p.runId === run.id)
         this.finishRun(run, 'cancelled', { data: { event: 'run.cancelled', run_id: run.id } })
         this.killProcess()
       }, this.cancelGraceMs)
       run.cancelTimer.unref?.()
     }
+  }
+
+  async approval(runId: string, requestId: string, choice: 'once' | 'deny'): Promise<void> {
+    if (choice !== 'once' && choice !== 'deny') {
+      throw new Error('Invalid approval choice')
+    }
+    const run = this.runs.get(runId)
+    if (!run || run.done || run.stopRequested) {
+      throw new Error('Approval run is not active')
+    }
+    const pending = this.pendingPermissions.get(requestId)
+    if (!pending || pending.runId !== runId) {
+      throw new Error('Unknown or already answered approval request')
+    }
+    const proc = this.proc
+    if (
+      !proc ||
+      proc !== pending.proc ||
+      proc.child.killed ||
+      proc.child.exitCode !== null ||
+      proc.child.signalCode !== null ||
+      proc.child.stdin.destroyed ||
+      !proc.child.stdin.writable
+    ) {
+      this.pendingPermissions.delete(requestId)
+      pending.resolve({ outcome: { outcome: 'cancelled' } })
+      throw new Error('Antigravity process is not running')
+    }
+
+    this.pendingPermissions.delete(requestId)
+    const optionId = choice === 'once' ? pending.allowOptionId : pending.rejectOptionId
+    pending.resolve({ outcome: { outcome: 'selected', optionId } })
+    await flushMicrotasks()
+
+    if (this.proc !== proc || proc.child.killed || proc.child.exitCode !== null || proc.child.signalCode !== null) {
+      throw new Error('Antigravity process exited while sending approval')
+    }
+
+    this.enqueue(run, {
+      data: { event: 'approval.responded', run_id: run.id, request_id: requestId, resolved: true }
+    })
   }
 
   async status(id: string): Promise<Record<string, unknown>> {
@@ -214,6 +337,7 @@ export class AntigravityClient {
   }
 
   dispose(): void {
+    this.cancelPendingPermissions()
     this.killProcess()
     for (const run of this.runs.values()) {
       if (!run.done) {
@@ -284,7 +408,7 @@ export class AntigravityClient {
     child.on('exit', () => conn.close())
     conn.onClose(() => this.handleProcessClosed(proc))
     conn.onNotification((method, params) => this.handleNotification(method, params))
-    conn.onRequest((method, params) => this.handleAgentRequest(method, params))
+    conn.onRequest((method, params) => this.handleAgentRequest(proc, method, params))
 
     try {
       await conn.request('initialize', {
@@ -454,29 +578,62 @@ export class AntigravityClient {
     }
   }
 
-  private handleAgentRequest(method: string, params: unknown): unknown {
+  private handleAgentRequest(
+    proc: ManagedProcess,
+    method: string,
+    params: unknown
+  ): Promise<PermissionOutcome> | PermissionOutcome {
     if (method !== 'session/request_permission') {
       throw new AcpError(METHOD_NOT_FOUND, `Method not found: ${method}`)
     }
-    // Temporary until P2 adds approval cards: always reject permission requests using reject_once (or cancel).
-    const options =
-      params && typeof params === 'object' && Array.isArray((params as Record<string, unknown>).options)
-        ? ((params as Record<string, unknown>).options as unknown[])
-        : []
-    const rejectOnce = options.find(
-      (opt): opt is { optionId: string; kind: string } =>
-        Boolean(opt) &&
-        typeof opt === 'object' &&
-        (opt as Record<string, unknown>).kind === 'reject_once' &&
-        typeof (opt as Record<string, unknown>).optionId === 'string'
-    )
-    if (rejectOnce) {
-      return { outcome: { outcome: 'selected', optionId: rejectOnce.optionId } }
+    const run = this.activeRun
+    const p = params && typeof params === 'object' ? (params as Record<string, unknown>) : undefined
+    const sessionId = typeof p?.sessionId === 'string' ? p.sessionId : ''
+    if (this.proc !== proc || !run || run.done || run.stopRequested || !sessionId || sessionId !== run.sessionId) {
+      return { outcome: { outcome: 'cancelled' } }
     }
-    return { outcome: { outcome: 'cancelled' } }
+
+    const { allowOnce, rejectOnce } = findPermissionOptions(params)
+    if (!allowOnce || !rejectOnce) {
+      if (rejectOnce) {
+        return { outcome: { outcome: 'selected', optionId: rejectOnce.optionId } }
+      }
+      return { outcome: { outcome: 'cancelled' } }
+    }
+
+    const toolCall = p?.toolCall && typeof p.toolCall === 'object' ? (p.toolCall as Record<string, unknown>) : undefined
+    const toolCallId = nonEmptyString(toolCall?.toolCallId) || 'permission'
+    const requestId = `${toolCallId}:${++this.permissionSeq}`
+    const command = describePermissionAction(toolCall)
+
+    return new Promise<PermissionOutcome>((resolve) => {
+      this.pendingPermissions.set(requestId, {
+        requestId,
+        runId: run.id,
+        proc,
+        allowOptionId: allowOnce.optionId,
+        rejectOptionId: rejectOnce.optionId,
+        resolve
+      })
+      this.enqueue(run, {
+        data: { event: 'approval.request', run_id: run.id, request_id: requestId, command }
+      })
+    })
+  }
+
+  private cancelPendingPermissions(filter?: (pending: PendingPermission) => boolean): boolean {
+    let cancelled = false
+    for (const [requestId, pending] of this.pendingPermissions) {
+      if (filter && !filter(pending)) continue
+      this.pendingPermissions.delete(requestId)
+      pending.resolve({ outcome: { outcome: 'cancelled' } })
+      cancelled = true
+    }
+    return cancelled
   }
 
   private handleProcessClosed(proc: ManagedProcess): void {
+    this.cancelPendingPermissions((p) => p.proc === proc)
     if (this.proc === proc) {
       this.proc = undefined
       this.resetSession()
@@ -484,6 +641,7 @@ export class AntigravityClient {
   }
 
   private killProcess(): void {
+    this.cancelPendingPermissions()
     this.processGeneration++
     this.resetSession()
     const proc = this.proc
@@ -512,6 +670,7 @@ export class AntigravityClient {
     if (run.done) return
     clearTimeout(run.cancelTimer)
     run.cancelTimer = undefined
+    this.cancelPendingPermissions((p) => p.runId === run.id)
     run.status = status
     run.done = true
     run.queue.push(event)
