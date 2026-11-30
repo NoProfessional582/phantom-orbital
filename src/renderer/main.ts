@@ -11,7 +11,7 @@ import { isRoutineVoiceNotice } from './voice-notice'
 declare global { interface Window { orb?: {
   hit(inside: boolean): void
   chrome(visible: boolean): void
-  geometry(value: {controls:{x:number;y:number;width:number;height:number};captions:{x:number;y:number;width:number;height:number};input:{x:number;y:number;width:number;height:number};menu:{x:number;y:number;width:number;height:number}}): void
+  geometry(value: {controls:{x:number;y:number;width:number;height:number};captions:{x:number;y:number;width:number;height:number};input:{x:number;y:number;width:number;height:number}}): void
   onReveal(callback: () => void): void
   drag(action: 'start' | 'move' | 'end', x?: number, y?: number): void
   hide(): void
@@ -20,12 +20,9 @@ declare global { interface Window { orb?: {
   stop(): void
   approval(id: string, choice: 'once' | 'deny'): void
   newConversation(): void
-  recover(): void
-  restartVoice(): void
   toggleInput(): void
   dismiss(): void
   voiceMode(): void
-  enrollVoice(): void
   voiceActivation(): void
   mute(): void
   ptt(down: boolean): void
@@ -39,7 +36,7 @@ const root = document.getElementById('app')!
 const transcript = new TranscriptHistory()
 let assistant = { name: 'Megan', wakePhrase: 'Hey Megan', user: 'You' }
 const transcriptNodes = new Map<string, { article: HTMLElement; prompt: HTMLElement; reply: HTMLElement }>()
-const activity = new ActivityVisibility(visible => { root.classList.toggle('chrome-active', visible); if (!visible) { if (root.contains(document.activeElement)) (document.activeElement as HTMLElement).blur(); setMenu(false) }; window.orb?.chrome(visible) })
+const activity = new ActivityVisibility(visible => { root.classList.toggle('chrome-active', visible); if (!visible && root.contains(document.activeElement)) (document.activeElement as HTMLElement).blur(); window.orb?.chrome(visible) })
 const reveal = () => activity.reveal()
 window.orb?.onReveal(reveal)
 window.addEventListener('pointermove', reveal)
@@ -47,7 +44,7 @@ window.addEventListener('keydown', event => { if (!event.repeat && !['Shift','Co
 const stage = document.createElement('div'); stage.className = 'orb-stage'; root.append(stage)
 const orb = createOrb(stage)
 const controls = document.createElement('div'); controls.className = 'orb-controls'; stage.append(controls)
-const settings = document.createElement('button'); settings.className='settings-trigger'; settings.textContent='⚙'; settings.title='Settings'; settings.setAttribute('aria-label','Settings'); settings.setAttribute('aria-expanded','false'); settings.setAttribute('aria-controls','secondary-menu'); controls.append(settings)
+const newButton = document.createElement('button'); newButton.dataset.action = 'new-conversation'; newButton.textContent = 'New'; newButton.title = 'New conversation'; newButton.setAttribute('aria-label', 'New conversation'); newButton.addEventListener('click', () => window.orb?.newConversation()); controls.append(newButton)
 let voiceButton: HTMLButtonElement, holdButton: HTMLButtonElement
 for (const name of ['Text','Voice','Hold','Hide']) {
   const button = document.createElement('button'); button.textContent = name; button.title = name
@@ -107,29 +104,8 @@ function renderReminders(items: NonNullable<ChatSnapshot['reminders']>) {
 }
 const transcriptList = document.createElement('div'); transcriptList.className = 'transcript-list'; transcriptScroll.append(transcriptList)
 const transcriptNotice = document.createElement('div'); transcriptNotice.className = 'transcript-notice'; transcriptScroll.append(transcriptNotice)
-const sessionControls = document.createElement('div'); sessionControls.className = 'session-controls'; sessionControls.id='secondary-menu'; sessionControls.setAttribute('role','group'); sessionControls.setAttribute('aria-label','Settings'); sessionControls.hidden=true; root.append(sessionControls)
-let menuOpen=false
-function setMenu(open:boolean){menuOpen=open;sessionControls.hidden=!open;settings.setAttribute('aria-expanded',String(open));if(open)activity.reveal();requestAnimationFrame(reportGeometry)}
-settings.addEventListener('click',()=>setMenu(!menuOpen))
-document.addEventListener('pointerdown',e=>{if(menuOpen&&!sessionControls.contains(e.target as Node)&&e.target!==settings)setMenu(false)})
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&menuOpen){setMenu(false);settings.focus()}})
-
 window.addEventListener('resize',()=>reportGeometry())
-function reportGeometry(){chatStack.style.top=`${stackTop(controls.getBoundingClientRect())}px`;const rect=(el:HTMLElement)=>{const r=el.getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height}};window.orb?.geometry({controls:rect(controls),captions:captions.hidden?{x:0,y:0,width:0,height:0}:rect(captions),input:inputForm.hidden?{x:0,y:0,width:0,height:0}:rect(inputForm),menu:sessionControls.hidden?{x:0,y:0,width:0,height:0}:rect(sessionControls)})}
-const newButton = document.createElement('button'); newButton.textContent = 'New conversation'; newButton.title = 'Cancel active run and start a fresh conversation only after confirmation'; newButton.addEventListener('click', () => window.orb?.newConversation())
-const recoverButton = document.createElement('button'); recoverButton.textContent = 'Check run'; recoverButton.hidden = true; recoverButton.addEventListener('click', () => window.orb?.recover())
-const restartButton = document.createElement('button'); restartButton.textContent = 'Restart local voice'; restartButton.hidden = true; restartButton.addEventListener('click', () => window.orb?.restartVoice())
-const enrollButton = document.createElement('button'); enrollButton.textContent = 'Enroll voice'
-enrollButton.title = 'Enroll my voice locally. Six short PTT utterances; no audio retained, no enrollment sent to the AI. Positive-only calibration, not authentication.'
-let enrolling = false
-enrollButton.addEventListener('click', () => {
-  reveal()
-  if (enrolling) { window.orb?.stop(); return }
-  activity.setPinned(true)
-  if (window.confirm('Enroll my voice locally? Use only your own voice in a quiet room. Hold Ctrl+Shift+Space or Hold for each of six different short sentences (2–8 seconds); release between samples. The last two are checks. Audio is discarded; only an embedding/calibration profile is saved locally. Enrollment never goes to Megan. This convenience filter is not authentication and cannot measure impostor false acceptance.')) window.orb?.enrollVoice()
-  else activity.setPinned(false)
-})
-sessionControls.append(newButton, recoverButton, restartButton, enrollButton)
+function reportGeometry(){chatStack.style.top=`${stackTop(controls.getBoundingClientRect())}px`;const rect=(el:HTMLElement)=>{const r=el.getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height}};window.orb?.geometry({controls:rect(controls),captions:captions.hidden?{x:0,y:0,width:0,height:0}:rect(captions),input:inputForm.hidden?{x:0,y:0,width:0,height:0}:rect(inputForm)})}
 const approvalCard = document.createElement('section'); approvalCard.className = 'approval-card'; approvalCard.hidden = true; approvalCard.setAttribute('role', 'dialog'); approvalCard.setAttribute('aria-label', 'Tool approval'); chatStack.append(approvalCard)
 const approvalTitle = document.createElement('strong'); approvalTitle.textContent = 'Permission required'
 const approvalAction = document.createElement('div'); approvalAction.className = 'approval-action'
@@ -198,12 +174,7 @@ window.orb?.onChat(snapshot => {
   approvalHelp.textContent = currentCard?.pending ? 'Decision sent; awaiting backend confirmation.' : snapshot.approvalShortcutAvailable ? 'Click once or Ctrl+Alt+Y while this card is focused.' : 'Use the buttons; approval hotkey is unavailable.'
   approveButton.disabled = denyButton.disabled = !!currentCard?.pending || snapshot.stopping
   newButton.disabled = snapshot.stopping
-  recoverButton.hidden = !(snapshot.busy && snapshot.state === 'offline')
-  restartButton.hidden = !!snapshot.voice?.ready
   const voice = snapshot.voice
-  enrolling = !!voice?.enrolling
-  enrollButton.disabled = !voice?.ready || !voice.enabled || voice.muted || snapshot.busy || !!voice.speechActive || !['idle', 'listening'].includes(voice.state)
-  enrollButton.textContent = enrolling ? `Cancel enrollment ${voice?.enrollmentCount || 0}/6` : voice?.registered ? 'Re-enroll voice' : 'Enroll voice'
 
   const { state, level } = snapshotVisual(snapshot)
   if (!new URLSearchParams(location.search).has('state')) orb.setState(state)

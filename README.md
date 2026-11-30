@@ -44,7 +44,7 @@ Orbital appears in the lower-right corner. Drag it anywhere; it remembers the sp
 ### First use
 
 1. Click **Voice** to cycle the voice mode: **Off → PTT** (push-to-talk plus spoken replies) **→ Voice** (also listens for the wake phrase) **→ Off**. Voice is always Off at startup.
-2. Optional, only if you turn on `speakerFilter`: open **Settings → Enroll voice** and read six different short sentences (2–8 seconds each) in a quiet room, holding Ctrl+Shift+Space for each one. Only a numeric voice "fingerprint" is saved, in `%APPDATA%/phantom-orbital/voice-profiles/`; the audio is discarded.
+2. Optional, only if you turn on `speakerFilter`: right-click the **tray icon → Enroll voice** and read six different short sentences (2–8 seconds each) in a quiet room, holding Ctrl+Shift+Space for each one. Only a numeric voice "fingerprint" is saved, in `%APPDATA%/phantom-orbital/voice-profiles/`; the audio is discarded.
 3. Hold **Ctrl+Shift+Space**, speak, release. Or switch to **Voice** mode and say "Hey Megan, what's on my calendar?"
 4. **Ctrl+Alt+M** turns voice off immediately from anywhere.
 

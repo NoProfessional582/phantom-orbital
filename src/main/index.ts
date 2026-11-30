@@ -1,9 +1,10 @@
-import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, powerMonitor, screen, session, Tray } from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, powerMonitor, screen, session, Tray } from 'electron'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { dragPosition } from './window-position'
 import { previewState } from './preview-state'
 import { chatHit, validGeometry, type ChatHitGeometry } from './chat-hit'
+import { computeTrayMenuItems, trayMenuKey, type TrayMenuAction, type TrayMenuSnapshot } from './tray-menu'
 import { ChatController } from './chat-controller'
 import { HermesClient } from './hermes-client'
 import { hermesSettings } from './hermes-settings'
@@ -32,6 +33,7 @@ let sidecar: SidecarClient | undefined
 let approvalShortcut = false
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
+let lastTrayMenuKey = ''
 let locked = false, ignore = true, moving = false, holding = false
 let chromeVisible = false, chromeHoverCandidate = false, lastCursor = { x: -1, y: -1 }
 let hitGeometry: ChatHitGeometry | undefined
@@ -203,11 +205,7 @@ function create() {
   if (!gallery && !uiPreview) {
     tray = new Tray(icon())
     tray.setToolTip('Phantom Orbital Assistant')
-    tray.setContextMenu(Menu.buildFromTemplate([
-      { label: 'Show / hide orb', click: () => win?.isVisible() ? win.hide() : win?.show() },
-      { type: 'separator' },
-      { label: 'Quit', click: () => app.quit() }
-    ]))
+    refreshTrayMenu({ ...chat.snapshot, voice: voice?.snapshot })
     tray.on('double-click', () => win?.isVisible() ? win.hide() : win?.show())
     // Hermes reminder scripts deliver here while Orb is visible, else they toast.
     reminderInbox = new ReminderInbox(join(app.getPath('userData'), 'reminders'), () => !!win?.isVisible() && !locked, notify)
@@ -258,7 +256,65 @@ function publishChat(snapshot: ChatSnapshot = chat.snapshot) {
     const display = screen.getDisplayMatching(win.getBounds()), [x, y] = win.getPosition()
     win.setPosition(x, Math.max(display.workArea.y, Math.min(y, display.workArea.y + display.workArea.height - height)))
   }
-  win.webContents.send('orb:chat', { ...snapshot, notice, reminders, assistant: { name: config?.persona.name ?? 'Megan', wakePhrase: config?.persona.wakePhrase ?? 'Hey Megan', user: config?.user.name ?? 'You' }, voice: voice?.snapshot, approvalShortcutAvailable: approvalShortcut && !!voice?.snapshot.ready, synthetic: mock, syntheticAudio: mock && process.argv.includes('--voice-smoke') })
+  const payload: ChatSnapshot = { ...snapshot, notice, reminders, assistant: { name: config?.persona.name ?? 'Megan', wakePhrase: config?.persona.wakePhrase ?? 'Hey Megan', user: config?.user.name ?? 'You' }, voice: voice?.snapshot, approvalShortcutAvailable: approvalShortcut && !!voice?.snapshot.ready, synthetic: mock, syntheticAudio: mock && process.argv.includes('--voice-smoke') }
+  refreshTrayMenu(payload)
+  win.webContents.send('orb:chat', payload)
+}
+
+function stopRun() { holding = false; voice?.stop(); void chat.stop() }
+function newConversation() { holding = false; voice?.stop(); void chat.newConversation() }
+function recoverRun() { holding = false; voice?.mode(false); void chat.recover() }
+function restartVoice() {
+  if (!voice || voice.snapshot.ready) return
+  voice.disconnected()
+  void sidecar?.restart().then(() => {
+    sidecar?.send({ type: 'hotkey', enabled: voice?.snapshot.hotkeyAvailable === true })
+    publishChat()
+  }).catch(() => chat.warn('Local voice restart failed or two-attempt limit reached. Check local setup; no cloud fallback.'))
+}
+function enrollVoice() {
+  if (!voice) return
+  if (win && !win.isVisible()) win.show()
+  win?.webContents.send('orb:reveal')
+  voice.enroll()
+}
+async function confirmEnrollVoice() {
+  if (locked || !voice || voice.snapshot.enrolling) return
+  const options: Electron.MessageBoxOptions = {
+    type: 'question',
+    buttons: ['Cancel', 'Enroll voice'],
+    defaultId: 0,
+    cancelId: 0,
+    title: 'Enroll voice',
+    message: 'Enroll my voice locally?',
+    detail: 'Use only your own voice in a quiet room. Hold Ctrl+Shift+Space or Hold for each of six different short sentences (2–8 seconds); release between samples. The last two are checks. Audio is discarded; only an embedding/calibration profile is saved locally. Enrollment never goes to Megan. This convenience filter is not authentication and cannot measure impostor false acceptance.'
+  }
+  const { response } = win?.isVisible()
+    ? await dialog.showMessageBox(win, options)
+    : await dialog.showMessageBox(options)
+  if (response === 1) enrollVoice()
+}
+function handleTrayAction(action: TrayMenuAction) {
+  if (action === 'toggle-visibility') { win?.isVisible() ? win.hide() : win?.show(); return }
+  if (action === 'quit') { app.quit(); return }
+  if (locked) return
+  if (action === 'new-conversation') newConversation()
+  else if (action === 'recover') recoverRun()
+  else if (action === 'restart-voice') restartVoice()
+  else if (action === 'enroll-voice') void confirmEnrollVoice()
+  else if (action === 'cancel-enrollment') stopRun()
+}
+function refreshTrayMenu(snapshot: TrayMenuSnapshot) {
+  if (!tray) return
+  const items = computeTrayMenuItems(snapshot)
+  const key = trayMenuKey(items)
+  if (key === lastTrayMenuKey) return
+  lastTrayMenuKey = key
+  tray.setContextMenu(Menu.buildFromTemplate(items.map(item =>
+    item.type === 'separator'
+      ? { type: 'separator' as const }
+      : { label: item.label, enabled: item.enabled, click: () => handleTrayAction(item.id) }
+  )))
 }
 
 function currentHit(x: number, y: number) {
@@ -281,7 +337,7 @@ app.on('before-quit', event => {
 })
 // Only the trusted top-level renderer gets a narrow text/run bridge. No raw
 // HTTP, credentials, endpoint settings or raw tool payloads cross IPC.
-for (const channel of ['submit', 'text-activity', 'stop', 'toggle-input', 'dismiss', 'voice-mode', 'voice-activation', 'mute', 'ptt', 'voice-preview', 'enroll-voice', 'approval', 'new-conversation', 'recover', 'restart-voice', 'reminder-dismiss'] as const) {
+for (const channel of ['submit', 'text-activity', 'stop', 'toggle-input', 'dismiss', 'voice-mode', 'voice-activation', 'mute', 'ptt', 'voice-preview', 'approval', 'new-conversation', 'reminder-dismiss'] as const) {
   ipcMain.on(`orb:${channel}`, (event, ...args: unknown[]) => {
     if (gallery || !trustedControl(event, win?.webContents, locked)) return
     if (channel === 'reminder-dismiss' && args.length === 1 && typeof args[0] === 'string') { reminders = reminders.filter(r => r.id !== args[0]); publishChat(); return }
@@ -295,21 +351,12 @@ for (const channel of ['submit', 'text-activity', 'stop', 'toggle-input', 'dismi
       if (holding) { ignore = false; win?.setIgnoreMouseEvents(false) }
     }
     else if (args.length === 0) {
-      if (channel === 'stop') { holding = false; voice?.stop(); void chat.stop() }
-      if (channel === 'new-conversation') { holding = false; voice?.stop(); void chat.newConversation() }
-      if (channel === 'recover') { holding = false; voice?.mode(false); void chat.recover() }
-      if (channel === 'restart-voice' && voice && !voice.snapshot.ready) {
-        voice.disconnected()
-        void sidecar?.restart().then(() => {
-          sidecar?.send({ type: 'hotkey', enabled: voice?.snapshot.hotkeyAvailable === true })
-          publishChat()
-        }).catch(() => chat.warn('Local voice restart failed or two-attempt limit reached. Check local setup; no cloud fallback.'))
-      }
+      if (channel === 'stop') stopRun()
+      if (channel === 'new-conversation') newConversation()
       if (channel === 'toggle-input') toggleInput()
       if (channel === 'dismiss') chat.dismiss()
       if (channel === 'voice-mode') voice?.cycleMode()
       if (channel === 'mute') voice?.mute()
-      if (channel === 'enroll-voice') voice?.enroll()
       if (channel === 'voice-activation') voice?.setMode('active')
       if (channel === 'voice-preview' && voice?.snapshot.ready && !chat.snapshot.busy) {
         voice.mode(true)
