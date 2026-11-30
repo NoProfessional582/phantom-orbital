@@ -81,6 +81,7 @@ async function traceMain() {
   const installed = await send('Debugger.evaluateOnCallFrame', { callFrameId, expression: `
     globalThis.__p4Trace=[];
     globalThis.__p4Blur=()=>win.blur();
+    globalThis.__p4Tray=action=>handleTrayAction(action);
     globalThis.__p4Capture=true;
     const record=(kind,data)=>{if(globalThis.__p4Capture&&globalThis.__p4Trace.length<4096)globalThis.__p4Trace.push({t:Date.now(),kind,...data})};
     const send=sidecar.send.bind(sidecar);
@@ -163,7 +164,7 @@ try {
 
   const priorSession = [...mock.runs.values()].at(-1).body.session_id
   await submit('approval'); const cancelled = await approval()
-  await click('.session-controls button'); await terminal()
+  await click('[data-action=new-conversation]'); await terminal()
   assert.equal(await evaluate('window.__p4Snapshot.notice'), 'New conversation.')
   await evaluate(`window.orb.approval(${JSON.stringify(cancelled.id)},'once')`)
   await submit('follow up'); await terminal()
@@ -173,7 +174,7 @@ try {
   await submit('slow'); await until("window.__p4Snapshot.state==='working'"); await click('[data-action=stop]'); await terminal()
   await submit('disconnect'); await until("window.__p4Snapshot.state==='offline'")
   const recovered = [...mock.runs.values()].at(-1); recovered.status = 'completed'; recovered.output = 'Synthetic status recovery'
-  await click('.session-controls button:nth-child(2)'); await terminal()
+  await runMain("globalThis.__p4Tray('recover')"); await terminal()
   assert.equal(await evaluate('window.__p4Snapshot.answer'), 'Synthetic status recovery')
 
   // Kill ONLY the owned synthetic Python worker, never a service or other profile.
@@ -184,7 +185,7 @@ try {
   process.kill(leaf.ProcessId)
   await until('!window.__p4Snapshot.voice.ready')
   assert.equal(await evaluate('window.__p4Snapshot.voice.enabled'), false)
-  await click('.session-controls button:nth-child(3)')
+  await runMain("globalThis.__p4Tray('restart-voice')")
   await until('window.__p4Snapshot.voice.ready')
   assert.equal(await evaluate('window.__p4Snapshot.voice.enabled'), false)
   assert.equal(await evaluate('window.__p4Snapshot.voice.level'), 0)
