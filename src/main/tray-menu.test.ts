@@ -30,11 +30,12 @@ function baseSnapshot(overrides: Partial<TrayMenuSnapshot> = {}): TrayMenuSnapsh
   }
 }
 
-test('default ready voice state shows Show/hide, New conversation, Enroll voice, Quit', () => {
+test('default tray menu includes email and calendar settings', () => {
   expect(computeTrayMenuItems(baseSnapshot())).toEqual([
     { type: 'item', id: 'toggle-visibility', label: 'Show / hide orb', enabled: true },
     { type: 'separator' },
     { type: 'item', id: 'new-conversation', label: 'New conversation', enabled: true },
+    { type: 'item', id: 'connected-accounts', label: 'Email & Calendar…', enabled: true },
     { type: 'item', id: 'enroll-voice', label: 'Enroll voice', enabled: true },
     { type: 'separator' },
     { type: 'item', id: 'quit', label: 'Quit', enabled: true },
@@ -116,4 +117,13 @@ test('the backend menu marks the active backend and model and disables switching
   expect(menu({ busy: true })).toMatchObject({ enabled: false })
   expect(menu({ voice: baseVoice({ state: 'transcribing' }) })).toMatchObject({ enabled: false })
   expect(menu({ voice: baseVoice({ state: 'armed' }) })).toMatchObject({ enabled: true })
+})
+
+test('the supported backend tray offers one-request access and shows when it is armed', () => {
+  const backends = { active: 'codex' as const, options: [] }
+  const access = (snapshot: TrayMenuSnapshot, armed = false) => computeTrayMenuItems(snapshot, backends, armed)
+    .find(item => item.type === 'item' && item.id === 'use-accounts')
+  expect(access(baseSnapshot())).toMatchObject({ label: 'Use accounts for next request…', enabled: true })
+  expect(access(baseSnapshot(), true)).toMatchObject({ label: 'Cancel account access for next request', enabled: true })
+  expect(access(baseSnapshot({ busy: true }))).toMatchObject({ enabled: false })
 })

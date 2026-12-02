@@ -10,6 +10,7 @@ vi.mock('node:child_process', async importOriginal => {
     const codex = command === 'fixture-codex'
     const session = '0199a213-81c0-7800-8aa1-bbab2a035a53'
     const resumed = args.includes('resume') || args.includes('--resume')
+    const accounts = process.env.ORBITAL_ACCOUNT_REQUEST_TOKEN === 'fake-one-turn-token'
     const emit = value => console.log(JSON.stringify(value))
     assert.equal(resumed, args.includes(session))
     assert.equal(args[args.indexOf('--model') + 1], 'orb-test-model')
@@ -18,12 +19,24 @@ vi.mock('node:child_process', async importOriginal => {
       assert(args.includes('approval_policy="never"'))
       assert(args.includes('developer_instructions=' + JSON.stringify('Speak plainly.\\nBe brief.')))
       assert.equal(args.at(-1), '-')
+      if (accounts) {
+        assert(args.includes('--ephemeral'))
+        assert(args.includes('mcp_servers.orbital_accounts.url="http://127.0.0.1:9876/mcp"'))
+        assert(args.includes('mcp_servers.orbital_accounts.bearer_token_env_var="ORBITAL_ACCOUNT_REQUEST_TOKEN"'))
+        assert(args.includes('mcp_servers.orbital_accounts.enabled_tools=["list_calendars"]'))
+      }
     } else {
       assert(args.includes('--restricted'))
       assert(args.includes('--strict-mcp-config'))
-      assert.equal(args[args.indexOf('--tools') + 1], 'Read,Glob,Grep')
+      assert.equal(args[args.indexOf('--tools') + 1], accounts ? '' : 'Read,Glob,Grep')
       assert.equal(args[args.indexOf('--append-system-prompt') + 1], 'Speak plainly.\\nBe brief.')
+      if (accounts) {
+        assert(args.includes('--no-session-persistence'))
+        assert.equal(args[args.indexOf('--allowedTools') + 1], 'mcp__orbital_accounts__list_calendars')
+        assert.equal(JSON.parse(args[args.indexOf('--mcp-config') + 1]).mcpServers.orbital_accounts.headers.Authorization, 'Bearer $' + '{ORBITAL_ACCOUNT_REQUEST_TOKEN}')
+      }
     }
+    if (accounts) assert(!resumed && !args.some(arg => arg.includes('fake-one-turn-token')))
     let input = ''
     process.stdin.setEncoding('utf8').on('data', chunk => { input += chunk })
     process.stdin.on('end', () => {
@@ -65,9 +78,18 @@ vi.mock('node:child_process', async importOriginal => {
   }
 })
 
-function client(type: 'codex' | 'claude-code') {
-  return new CliClient({ type, command: `fixture-${type}`, workspace: process.cwd(), model: 'orb-test-model', system: 'Speak plainly.\nBe brief.' })
+function client(type: 'codex' | 'claude-code', useAccounts = false) {
+  return new CliClient({ type, command: `fixture-${type}`, workspace: process.cwd(), model: 'orb-test-model', system: 'Speak plainly.\nBe brief.',
+    accounts: useAccounts ? { url: 'http://127.0.0.1:9876/mcp', token: 'fake-one-turn-token', tools: ['list_calendars'] } : undefined })
 }
+
+test.each(['codex', 'claude-code'] as const)('%s connects scoped MCP without putting the token in arguments or resuming the session', async type => {
+  const chat = new ChatController(client(type, true), () => {})
+  await chat.submit('calendar request')
+  expect(chat.snapshot.answer).toBe('fresh: calendar request')
+  await chat.submit('second fixture turn')
+  expect(chat.snapshot.answer).toBe('fresh: second fixture turn')
+})
 
 test.each(['codex', 'claude-code'] as const)('%s delivers final text for voice and text, resumes, and resets', async type => {
   const backend = client(type)

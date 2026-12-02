@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Email &amp; Calendar</title>
+  <link rel="stylesheet" href="/accounts.css">
+</head>
+<body>
+  <main>
+    <header class="page-header">
+      <div>
+        <h1>Email &amp; Calendar</h1>
+        <p>Manage the Google and iCloud accounts connected to Phantom Orbital.</p>
+      </div>
+    </header>
+
+    <nav aria-label="Account provider" class="providers">
+      <button type="button" id="google-tab" aria-pressed="true"><span>Google</span><small id="google-state">Checking connection</small></button>
+      <button type="button" id="icloud-tab" aria-pressed="false"><span>iCloud</span><small id="icloud-state">Checking connection</small></button>
+    </nav>
+
+    <fieldset id="workspace" disabled>
+      <section id="settings" class="panel" aria-labelledby="settings-title">
+        <div class="panel-heading">
+          <div><h2 id="settings-title">Connect Google</h2><p id="setup-description"></p></div>
+          <button type="button" id="settings-help" class="quiet">Setup guide</button>
+        </div>
+        <form id="connection-form">
+          <div id="google-fields">
+            <label>Desktop OAuth client JSON <input type="file" id="google-config" accept=".json,application/json"></label>
+            <p class="hint">Enable the Gmail and Calendar APIs in your Google Cloud project for the access you select.</p>
+          </div>
+          <div id="icloud-fields" hidden>
+            <div class="fields">
+              <label>Apple Account email <input type="email" id="apple-email" autocomplete="username" maxlength="254"></label>
+              <label>App-specific password <input type="password" id="apple-password" autocomplete="off" maxlength="80"></label>
+            </div>
+            <label id="mail-address-field">iCloud Mail address <span class="hint">Optional if it matches your Apple Account</span>
+              <input type="email" id="apple-mail-address" autocomplete="off" maxlength="254">
+            </label>
+          </div>
+          <div class="choices">
+            <label><input type="checkbox" id="mail-enabled" checked> Read email</label>
+            <label><input type="checkbox" id="calendar-enabled" checked> Read calendars</label>
+            <label><input type="checkbox" id="events-enabled"> Allow confirmed event creation</label>
+          </div>
+          <div class="actions"><button class="primary" id="connect" type="submit">Connect account</button><button id="cancel-settings" class="quiet" type="button" hidden>Cancel</button></div>
+        </form>
+      </section>
+
+      <section id="connected" hidden>
+        <div class="account-heading panel">
+          <div><h2 id="account-name"></h2><p id="account-features"></p></div>
+          <div class="actions"><button class="quiet" type="button" id="manage">Change access</button><button class="quiet" type="button" id="disconnect">Disconnect</button></div>
+        </div>
+        <div class="panels">
+          <section class="panel" id="calendar-panel" aria-labelledby="calendar-title">
+            <div class="panel-heading"><h2 id="calendar-title">Calendar</h2><button class="quiet" type="button" id="load-calendars">Load calendars</button></div>
+            <div id="calendar-content" hidden>
+              <label>Calendar <select id="calendar-list"></select></label>
+              <div class="panel-heading agenda-heading"><h3>Next 30 days</h3><button class="quiet" type="button" id="load-events">Refresh</button></div>
+              <ul id="events" class="results"></ul>
+              <details id="new-event" hidden>
+                <summary>New event</summary>
+                <form id="event-form">
+                  <label>Title <input id="event-title" required maxlength="160"></label>
+                  <div class="fields">
+                    <label>Starts <input id="event-start" type="datetime-local" required></label>
+                    <label>Ends <input id="event-end" type="datetime-local" required></label>
+                  </div>
+                  <p id="time-zone" class="hint"></p>
+                  <button class="primary" type="submit">Review event</button>
+                </form>
+              </details>
+            </div>
+          </section>
+          <section class="panel" aria-labelledby="mail-title">
+            <div class="panel-heading"><h2 id="mail-title">Inbox</h2></div>
+            <p id="mail-disabled" class="hint">Enable email access to read this inbox.</p>
+            <div id="mail-content" hidden>
+              <form id="mail-form" class="search">
+                <label>Subject <input type="search" id="subject" maxlength="120" placeholder="Recent messages if blank"></label>
+                <button class="quiet" type="submit" id="search">Search</button>
+              </form>
+              <ul class="results" id="mail-results"></ul>
+              <article id="message" hidden>
+                <h3 id="message-subject"></h3>
+                <p class="hint" id="message-sender"></p>
+                <div id="message-body" tabindex="0" aria-label="Message preview"></div>
+              </article>
+            </div>
+          </section>
+        </div>
+      </section>
+    </fieldset>
+    <p id="status" role="status" aria-live="polite" class="status"></p>
+    <footer>Previews in this window stay on this PC. Use the tray menu to share account results with your AI backend for one request.</footer>
+  </main>
+  <script type="module" src="/accounts.ts"></script>
+</body>
+</html>

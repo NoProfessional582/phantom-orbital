@@ -2,6 +2,7 @@ import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from 'n
 import { randomUUID } from 'node:crypto'
 import { AcpConnection, AcpError, ConnectionClosedError } from './acp-connection'
 import type { SseEvent } from './sse'
+import { ACCOUNTS_SERVER, type AccountMcpConfig } from './connected-accounts/mcp'
 
 export type AntigravityEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 export type AntigravityMode = 'default' | 'accept-edits' | 'auto' | 'plan'
@@ -15,6 +16,7 @@ export interface AntigravityClientOptions {
   mode?: AntigravityMode
   system?: string
   cancelGraceMs?: number
+  accounts?: AccountMcpConfig
 }
 
 interface ManagedProcess {
@@ -165,6 +167,7 @@ export class AntigravityClient {
   private readonly mode?: AntigravityMode
   private readonly system?: string
   private readonly cancelGraceMs: number
+  private readonly accounts?: AccountMcpConfig
 
   private proc?: ManagedProcess
   private pendingProc?: Promise<ManagedProcess>
@@ -182,7 +185,10 @@ export class AntigravityClient {
 
   constructor(options: AntigravityClientOptions) {
     this.command = options.command
-    this.args = options.args ? [...options.args] : ['acp']
+    this.accounts = options.accounts
+    this.args = options.args ? [...options.args] : options.accounts
+      ? ['acp', '--process-per-session', '--sandbox', '--disable-telemetry', '--include-default-customizations=false']
+      : ['acp']
     this.workspace = options.workspace
     this.model = options.model
     this.effort = options.effort
@@ -435,7 +441,10 @@ export class AntigravityClient {
 
   private async createSession(): Promise<string> {
     const { conn } = await this.ensureProcess()
-    const params: Record<string, unknown> = { cwd: this.workspace, mcpServers: [] }
+    const params: Record<string, unknown> = { cwd: this.workspace, mcpServers: this.accounts ? [{
+      type: 'http', name: ACCOUNTS_SERVER, url: this.accounts.url,
+      headers: [{ name: 'Authorization', value: `Bearer ${this.accounts.token}` }],
+    }] : [] }
     if (this.system && this.system.trim()) {
       params._meta = { antigravity: { systemPrompt: { append: this.system } } }
     }

@@ -4,8 +4,9 @@ import { join } from 'node:path'
 import type { Readable } from 'node:stream'
 import type { CliHarnessConfig } from './orb-config'
 import type { SseEvent } from './sse'
+import { ACCOUNTS_SERVER, ACCOUNTS_TOKEN_ENV, type AccountMcpConfig } from './connected-accounts/mcp'
 
-type CliOptions = Pick<CliHarnessConfig, 'type' | 'command' | 'model'> & { workspace: string; system?: string }
+type CliOptions = Pick<CliHarnessConfig, 'type' | 'command' | 'model'> & { workspace: string; system?: string; accounts?: AccountMcpConfig }
 type Status = 'running' | 'completed' | 'cancelled' | 'failed'
 type Run = { id: string; text: string; status: Status; output: string; child?: ChildProcessWithoutNullStreams; stopping?: boolean }
 type Message = Record<string, unknown>
@@ -17,11 +18,17 @@ const MAX_RUNS = 10
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const CODEX_TOOLS = new Set(['command_execution', 'file_change', 'mcp_tool_call', 'web_search', 'collab_tool_call'])
 
-function cliArgs({ type, model, system }: CliOptions, sessionId?: string): string[] {
+function cliArgs({ type, model, system, accounts }: CliOptions, sessionId?: string): string[] {
   if (type === 'claude-code') {
     return [
       '--print', '--output-format', 'stream-json', '--verbose', '--restricted', '--strict-mcp-config',
-      '--permission-mode', 'dontAsk', '--permission-prompts', 'none', '--tools', 'Read,Glob,Grep',
+      '--permission-mode', 'dontAsk', '--permission-prompts', 'none', '--tools', accounts ? '' : 'Read,Glob,Grep',
+      ...(accounts ? [
+        '--no-session-persistence', '--mcp-config', JSON.stringify({ mcpServers: { [ACCOUNTS_SERVER]: {
+          type: 'http', url: accounts.url, headers: { Authorization: 'Bearer ${' + ACCOUNTS_TOKEN_ENV + '}' },
+        } } }),
+        '--allowedTools', accounts.tools.map(tool => `mcp__${ACCOUNTS_SERVER}__${tool}`).join(','),
+      ] : []),
       ...(model ? ['--model', model] : []),
       ...(system ? ['--append-system-prompt', system] : []),
       ...(sessionId ? ['--resume', sessionId] : [])
@@ -31,6 +38,13 @@ function cliArgs({ type, model, system }: CliOptions, sessionId?: string): strin
     'exec', ...(sessionId ? ['resume'] : []), '--json', '--skip-git-repo-check',
     '--ignore-user-config', '--ignore-rules', '--disable', 'apps', '--disable', 'hooks',
     '-c', 'sandbox_mode="read-only"', '-c', 'approval_policy="never"',
+    ...(accounts ? [
+      '--ephemeral', '-c', 'features.shell_tool=false', '-c', 'web_search="disabled"',
+      '-c', `mcp_servers.${ACCOUNTS_SERVER}.url=${JSON.stringify(accounts.url)}`,
+      '-c', `mcp_servers.${ACCOUNTS_SERVER}.bearer_token_env_var=${JSON.stringify(ACCOUNTS_TOKEN_ENV)}`,
+      '-c', `mcp_servers.${ACCOUNTS_SERVER}.enabled_tools=${JSON.stringify(accounts.tools)}`,
+      '-c', `mcp_servers.${ACCOUNTS_SERVER}.required=true`,
+    ] : []),
     ...(model ? ['--model', model] : []),
     ...(system ? ['-c', `developer_instructions=${JSON.stringify(system)}`] : []),
     ...(sessionId ? [sessionId] : []), '-'
@@ -151,7 +165,8 @@ export class CliClient {
     let child: ChildProcessWithoutNullStreams
     try {
       child = spawn(this.options.command, cliArgs(this.options, this.sessionId), {
-        cwd: this.options.workspace, windowsHide: true, shell: false, detached: process.platform !== 'win32'
+        cwd: this.options.workspace, windowsHide: true, shell: false, detached: process.platform !== 'win32',
+        ...(this.options.accounts ? { env: { ...process.env, [ACCOUNTS_TOKEN_ENV]: this.options.accounts.token } } : {}),
       })
     } catch {
       this.resetSession()
@@ -192,8 +207,8 @@ export class CliClient {
         this.resetSession()
         run.status = 'cancelled'
         yield { data: { event: 'run.cancelled', run_id: id } }
-      } else if (exitCode === 0 && reply.completed && reply.sessionId) {
-        this.sessionId = reply.sessionId
+      } else if (exitCode === 0 && reply.completed && (reply.sessionId || this.options.accounts)) {
+        this.sessionId = this.options.accounts ? undefined : reply.sessionId
         run.status = 'completed'
         run.output = reply.output
         yield { data: { event: 'run.completed', run_id: id, output: run.output } }

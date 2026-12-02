@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>Connect Gmail and iCloud Mail · Phantom Orbital</title>
+  <style>
+    :root { color-scheme: light; --ink: #172b32; --muted: #405962; --teal: #006357; --line: #d6e0df; --paper: #f5f8f7; --panel: #fff; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.6 'Segoe UI', system-ui, sans-serif; }
+    .shell { max-width: 880px; margin: auto; padding: 0 26px; }
+    header { padding: 44px 0 28px; background: #102c35; color: #f7fffe; }
+    .brand { color: #a3ded5; font-weight: 650; }
+    h1, h2, h3 { line-height: 1.18; text-wrap: balance; }
+    h1 { margin: 8px 0 12px; max-width: 20ch; font-size: clamp(2.15rem, 6vw, 3.6rem); letter-spacing: -.035em; }
+    h2 { margin: 0 0 12px; font-size: 1.7rem; letter-spacing: -.015em; }
+    h3 { margin: 22px 0 8px; font-size: 1.13rem; }
+    p { margin: 0 0 12px; }
+    header p { max-width: 57ch; color: #d8eceb; }
+    nav ul { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 18px 0 0; padding: 0; list-style: none; }
+    nav a { color: #c9f7ef; }
+    main { padding: 22px 0 48px; }
+    section { scroll-margin-top: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; margin: 0 0 14px; padding: 24px 26px; }
+    ol, ul, dd { margin: 8px 0 14px; padding-left: 24px; }
+    li { padding-left: 5px; margin: 7px 0; }
+    li::marker { color: var(--teal); font-weight: 700; }
+    a { color: var(--teal); text-underline-offset: .16em; overflow-wrap: anywhere; }
+    a:focus-visible, summary:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
+    b, strong, dt { font-weight: 680; }
+    code { background: #ecf3f2; border-radius: 4px; color: #24434b; padding: 2px 4px; overflow-wrap: anywhere; }
+    .note { background: #edf6f4; border-left: 3px solid #329787; padding: 10px 13px; margin: 12px 0; }
+    details { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 12px; }
+    summary { cursor: pointer; font-weight: 680; color: var(--teal); }
+    summary + ol { margin-top: 10px; }
+    .sources, footer { color: var(--muted); font-size: .88rem; }
+    .sources { margin: 12px 0 0; }
+    dt { margin-top: 12px; }
+    dd { margin: 3px 0 0; padding: 0; }
+    footer { padding: 2px 0 0; }
+    @media (max-width: 540px) { .shell { padding: 0 13px; } header { padding: 29px 0 20px; } section { padding: 17px 16px; } }
+    @media print {
+      body, header { background: white; color: #111; }
+      header p, .brand, nav a { color: #24434b; }
+      .shell { max-width: none; padding: 0; }
+      header { padding: 0; }
+      section { border: 0; padding: 8px 0; }
+      header nav { display: none; }
+      h2, h3 { break-after: avoid; }
+      li { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="shell">
+      <p class="brand">Phantom Orbital</p>
+      <h1>Connect Gmail and iCloud Mail</h1>
+      <p>Set up each provider, connect it from the Windows tray, and open a message to verify the connection.</p>
+      <nav aria-label="Guide sections">
+        <ul>
+          <li><a href="#tray">Open Orbital</a></li>
+          <li><a href="#gmail">Gmail</a></li>
+          <li><a href="#icloud">iCloud Mail</a></li>
+          <li><a href="#test">Test both inboxes</a></li>
+          <li><a href="#troubleshoot">Troubleshooting</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section id="tray" aria-labelledby="tray-heading">
+      <h2 id="tray-heading">Open Email &amp; Calendar in Orbital</h2>
+      <ol>
+        <li>Find the Phantom Orbital icon in the Windows notification area beside the clock. If it is tucked away, open the <strong>Show hidden icons</strong> chevron.</li>
+        <li>Right-click the Orbital icon and choose <strong>Email &amp; Calendar…</strong>. The settings window has separate <strong>Google</strong> and <strong>iCloud</strong> tabs.</li>
+        <li>For an email-only test, leave <strong>Read email</strong> checked and clear <strong>Read calendars</strong>. Enable calendars too if you plan to test them now.</li>
+      </ol>
+    </section>
+
+    <section id="gmail" aria-labelledby="gmail-heading">
+      <h2 id="gmail-heading">Connect Gmail</h2>
+      <h3>In Google Cloud</h3>
+      <ol>
+        <li>Open the <a href="https://console.cloud.google.com/auth/overview/personal" target="_blank" rel="noopener noreferrer">Google Auth Platform Personal mode setup</a>. Sign into the exact Google account whose Gmail you want Orbital to read. Check the account avatar if you have several Google accounts in this browser.</li>
+        <li>Select an existing <strong>Personal mode</strong> project or create a new one from that page. Google can create the project when you continue. Under <strong>Application type</strong>, choose <strong>Desktop app</strong>.</li>
+        <li>Review the terms, check the agreement box if you agree, and click <strong>Continue</strong>. Keep the default client options for this direct Gmail API setup.</li>
+        <li>In the OAuth client creation dialog, click <strong>Download JSON</strong> immediately and save the file somewhere private outside the project checkout. Keep it available for reconnecting or changing permissions.</li>
+        <li>Open the <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com" target="_blank" rel="noopener noreferrer">Gmail API</a> page. Select the same Cloud project in the project picker, then click <strong>Enable</strong>. If the page shows <strong>Manage</strong>, the API is already enabled.</li>
+        <li>If you want calendars, enable the <a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com" target="_blank" rel="noopener noreferrer">Google Calendar API</a> in that same project.</li>
+      </ol>
+      <p class="note">Personal mode is for one account. Only the Google account that creates the Personal mode application can authorize that client.</p>
+      <details>
+        <summary>Use an existing Google Cloud test project</summary>
+        <ol>
+          <li>In Google Cloud, select the project you want to use and enable the Gmail API. Enable the Calendar API if you want calendar access.</li>
+          <li>Open <a href="https://console.cloud.google.com/auth/branding" target="_blank" rel="noopener noreferrer">Google Auth Platform → Branding</a>. If prompted, click <strong>Get started</strong>. Enter an app name such as <strong>Phantom Orbital</strong>, a support email, and a contact email. Choose <strong>External</strong> for a personal Gmail address, review the policy, and finish creating the application.</li>
+          <li>Open <a href="https://console.cloud.google.com/auth/audience" target="_blank" rel="noopener noreferrer">Audience</a>. For an <strong>External</strong> application in <strong>Testing</strong>, use <strong>Test users → Add users</strong> to add the exact Gmail address you will use. For a managed Workspace account, follow your organization’s app access rules.</li>
+          <li>Open <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener noreferrer">Clients</a>, choose <strong>Create client</strong>, select <strong>Desktop app</strong>, name it, and click <strong>Create</strong>. Download the JSON from the resulting dialog.</li>
+        </ol>
+        <p>Gmail access authorized by a Google test user expires after seven days. Use <strong>Change access</strong> in Orbital to reconnect. To switch from an External or Internal setup to Personal mode, create a separate Cloud project.</p>
+      </details>
+      <h3>In Phantom Orbital</h3>
+      <ol>
+        <li>Open <strong>Email &amp; Calendar…</strong> and select <strong>Google</strong>. If it already shows a connected account, select <strong>Change access</strong>.</li>
+        <li>In <strong>Desktop OAuth client JSON</strong>, choose the JSON file you just downloaded. Select <strong>Read email</strong>. Select <strong>Read calendars</strong> if you enabled the Calendar API and want to test it.</li>
+        <li>Click <strong>Connect account</strong> or <strong>Reconnect account</strong>. Keep the Orbital window open. It opens Google sign-in in your browser.</li>
+        <li>Choose the same Gmail account used for setup. Review the requested permissions, select Gmail read access when Google offers individual permission checkboxes, and select <strong>Continue</strong> or <strong>Allow</strong> to complete consent. For calendars, grant the calendar permissions you selected in Orbital.</li>
+        <li>When the browser tells you to return to Phantom Orbital, switch back to the app. Check that the <strong>Google</strong> tab shows your email address and that the connected account lists <strong>Email</strong>.</li>
+      </ol>
+      <p class="sources">Google references <a href="https://support.google.com/cloud/answer/15544987?hl=en#personal-mode" target="_blank" rel="noopener noreferrer">Auth Platform and Personal mode</a> · <a href="https://support.google.com/cloud/answer/15549257?hl=en" target="_blank" rel="noopener noreferrer">OAuth clients and JSON download</a> · <a href="https://support.google.com/cloud/answer/15549945?hl=en" target="_blank" rel="noopener noreferrer">Test users and expiration</a>.</p>
+    </section>
+
+    <section id="icloud" aria-labelledby="icloud-heading">
+      <h2 id="icloud-heading">Connect iCloud Mail</h2>
+      <h3>With Apple</h3>
+      <ol>
+        <li>Sign in to <a href="https://www.icloud.com/mail/" target="_blank" rel="noopener noreferrer">iCloud Mail</a> with your Apple Account. If prompted, choose <strong>Create Email Address</strong> and follow Apple’s steps. Confirm the Inbox opens and make a note of your primary iCloud Mail address.</li>
+        <li>Confirm your Apple Account has <strong>two-factor authentication</strong> turned on. If needed, use Apple’s <a href="https://support.apple.com/en-us/102660" target="_blank" rel="noopener noreferrer">two-factor authentication instructions</a> before continuing.</li>
+        <li>Open <a href="https://account.apple.com/" target="_blank" rel="noopener noreferrer">account.apple.com</a>, sign in, and go to <strong>Sign-In and Security → App-Specific Passwords</strong>.</li>
+        <li>Select <strong>Generate an app-specific password</strong> or the add button. Name it <strong>Phantom Orbital</strong> when prompted, finish Apple’s confirmation, and copy the generated password.</li>
+      </ol>
+      <h3>In Phantom Orbital</h3>
+      <ol>
+        <li>Open <strong>Email &amp; Calendar…</strong> and select <strong>iCloud</strong>. If an account is already connected, select <strong>Change access</strong>.</li>
+        <li>Fill in <strong>Apple Account email</strong> with your Apple sign-in email. Paste the generated password into <strong>App-specific password</strong>.</li>
+        <li>Leave <strong>Read email</strong> checked. If the mailbox address differs from your Apple sign-in email, enter the full primary address in <strong>iCloud Mail address</strong>. For example, your Apple sign-in might use Gmail while your Apple mailbox ends in <code>@icloud.com</code>.</li>
+        <li>For an email-only test, clear <strong>Read calendars</strong>. Select <strong>Connect account</strong> or <strong>Reconnect account</strong> and wait for the iCloud tab to show the connected account and <strong>Email</strong>.</li>
+      </ol>
+      <p class="sources">Apple references <a href="https://support.apple.com/en-us/guide/icloud/mmdd8d1c5c/icloud" target="_blank" rel="noopener noreferrer">Create an iCloud Mail address</a> · <a href="https://support.apple.com/en-us/102654" target="_blank" rel="noopener noreferrer">Generate or revoke app-specific passwords</a> · <a href="https://support.apple.com/en-us/102525" target="_blank" rel="noopener noreferrer">iCloud Mail settings for other clients</a>.</p>
+    </section>
+
+    <section id="test" aria-labelledby="test-heading">
+      <h2 id="test-heading">Verify the connections</h2>
+      <ol>
+        <li>In <strong>Email &amp; Calendar…</strong>, select <strong>Google</strong>. Under <strong>Inbox</strong>, leave <strong>Subject</strong> blank and click <strong>Search</strong> for recent Inbox messages.</li>
+        <li>Click a result. Check that the sender, subject, and plain-text preview appear. Try searching for a word from a known Inbox subject if you want to confirm the search filter.</li>
+        <li>Repeat on the <strong>iCloud</strong> tab. Use a known message that is still in the iCloud Inbox if recent mail is sparse.</li>
+      </ol>
+      <p class="note">Inbox previews in this window stay on your PC. The AI test below shares selected results with the backend you choose.</p>
+      <details>
+        <summary>Optional test through the assistant</summary>
+        <ol>
+          <li>In the tray’s <strong>AI backend and model</strong> menu, select Antigravity, Claude Code, or Codex.</li>
+          <li>Choose <strong>Use accounts for next request…</strong>, review the sharing prompt, and select <strong>Email</strong>.</li>
+          <li>Within two minutes, type or speak <strong>“Search my Gmail inbox for messages with ‘Orbital connectivity test’ in the subject.”</strong> Substitute a subject you can share with the selected backend. Repeat for iCloud after enabling access again from the tray.</li>
+        </ol>
+      </details>
+      <details>
+        <summary>Optional calendar and event test</summary>
+        <ol>
+          <li>Use <strong>Change access</strong> and reconnect with <strong>Read calendars</strong> selected. To test a write, also select <strong>Allow confirmed event creation</strong> and grant the corresponding Google permission if prompted.</li>
+          <li>Click <strong>Load calendars</strong>, choose a writable calendar, and review its next 30 days of events.</li>
+          <li>Choose <strong>New event</strong>, enter a title and nearby start and end times, then click <strong>Review event</strong>. Check the destination and time. Select <strong>Create event</strong> only when you are ready to make the test entry.</li>
+          <li>Open your provider’s calendar and verify that the event appears once on the intended calendar.</li>
+        </ol>
+      </details>
+    </section>
+
+    <section id="troubleshoot" aria-labelledby="troubleshoot-heading">
+      <h2 id="troubleshoot-heading">Troubleshooting</h2>
+      <dl>
+        <dt>Google says you are using the wrong account</dt>
+        <dd>For Personal mode, use the Google account that created the application. For External Testing, check that the address appears under <strong>Audience → Test users</strong>. If a managed account is blocked, check with its Workspace administrator.</dd>
+        <dt>Orbital rejects the Google JSON file</dt>
+        <dd>Download a client of type <strong>Desktop app</strong> from Google Auth Platform. If the client secret is no longer available, create a fresh Desktop client and download the JSON while its creation dialog is open.</dd>
+        <dt>Google connects but the Inbox is unavailable</dt>
+        <dd>Verify the Gmail API is enabled in the same Cloud project. In Orbital choose <strong>Change access</strong>, enable <strong>Read email</strong>, and grant Gmail read access on Google’s consent screen.</dd>
+        <dt>iCloud Mail authentication fails</dt>
+        <dd>Confirm the mailbox opens at iCloud.com. Enter its primary address under <strong>iCloud Mail address</strong> if it differs from the Apple sign-in address. Generate a new app-specific password if the saved one was revoked or your main Apple Account password changed.</dd>
+        <dt>Remove a test connection</dt>
+        <dd>Open its tab in <strong>Email &amp; Calendar…</strong> and click <strong>Disconnect</strong>. To remove the provider grant too, use <a href="https://myaccount.google.com/connections" target="_blank" rel="noopener noreferrer">Google Account connections</a> or revoke the named password under <strong>App-Specific Passwords</strong> at <a href="https://account.apple.com/" target="_blank" rel="noopener noreferrer">Apple Account</a>.</dd>
+      </dl>
+    </section>
+
+    <footer>Provider documentation checked <time datetime="2026-12-02">December 2, 2026</time>.</footer>
+  </main>
+</body>
+</html>

@@ -146,6 +146,20 @@ Select **Claude Code** or **Codex** from the tray menu, or set the `harness` ent
 
 **OpenClaw:** enable the gateway's OpenAI-compatible chat-completions endpoint (it is off by default), then point `endpoint` at the gateway's `/v1` (the example config uses the default gateway port) and set `apiKeyEnv` to a variable holding your gateway token. Check the OpenClaw documentation for the current setting names and the `model` value that selects your agent.
 
+## Email and calendar
+
+[Open the step-by-step Gmail and iCloud setup guide](docs/email-setup.html) for provider configuration, the first Inbox test, and troubleshooting.
+
+Right-click the Phantom Orbital icon in the Windows notification area and choose **Email & Calendar…**. Select Google or iCloud to connect the account, then choose **Load calendars** or search the inbox by subject. The window displays the next 30 days for the selected calendar and opens email as plain text. These previews stay local.
+
+- **Google** uses a Desktop app OAuth client from Google Cloud. For your own account, use Google Auth Platform Personal mode. Enable the Gmail API for email and the Calendar API for calendars in the same Cloud project. Download the client JSON and select it in Orbital, then grant the selected access in your browser.
+- **iCloud** uses your Apple Account email and an app-specific password. Two-factor authentication must be enabled to generate one. If your iCloud Mail address differs from your Apple Account email, enter it in the Mail address field.
+- To add an event, select **Allow confirmed event creation** when connecting. Open a writable calendar, choose **New event**, and review the destination and time in the confirmation dialog. Orbital creates the event after you confirm.
+
+Orbital stores credentials using Windows-protected encryption. **Disconnect** removes the local credentials. You can also revoke access in your Google Account or revoke the app-specific password in your Apple Account.
+
+With Antigravity, Claude Code, or Codex selected, choose **Use accounts for next request…** in the tray and choose Email, Calendars, or both. Type or speak the request within two minutes. Orbital uses a fresh agent session and can send selected message or calendar details to that AI provider. Check your backend account's data and training settings before sharing private account data. Account access ends with the request. For an event proposal, check the account, calendar, and time in Orbital's confirmation window before choosing **Create event**.
+
 ## Personas
 
 A persona pack is a folder with two files:

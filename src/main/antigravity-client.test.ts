@@ -225,6 +225,24 @@ describe('AntigravityClient with ChatController', () => {
     expect(log[1].params).toEqual({ cwd: tempDir, mcpServers: [] })
   })
 
+  test('uses a separate ACP session with authenticated account MCP for one spoken request', async () => {
+    const ordinary = createClient()
+    const connected = createClient({ accounts: { url: 'http://127.0.0.1:9876/mcp', token: 'synthetic', tools: ['list_calendars'] } })
+    const chat = new ChatController(ordinary, () => {})
+    const finish = vi.fn()
+    chat.openConnectedTurn = vi.fn().mockResolvedValueOnce({ client: connected, finish, cancel: vi.fn() })
+
+    await chat.submit('read my calendar', 'voice')
+    expect(chat.snapshot).toMatchObject({ inputOrigin: 'voice', answer: 'Echo: read my calendar' })
+    expect(finish).toHaveBeenCalledWith('completed')
+    await chat.submit('ordinary request')
+    const sessions = readLog().filter(entry => entry.method === 'session/new')
+    expect(sessions.map(entry => entry.params)).toEqual([
+      { cwd: tempDir, mcpServers: [{ type: 'http', name: 'orbital_accounts', url: 'http://127.0.0.1:9876/mcp', headers: [{ name: 'Authorization', value: 'Bearer synthetic' }] }] },
+      { cwd: tempDir, mcpServers: [] },
+    ])
+  })
+
   test('skips session/set_mode when FAKE_AGY_NO_AUTO=1 and mode is auto', async () => {
     process.env.FAKE_AGY_NO_AUTO = '1'
     const client = createClient({

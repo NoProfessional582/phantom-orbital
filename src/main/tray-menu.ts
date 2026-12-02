@@ -4,6 +4,8 @@ import type { BackendOption, BackendSelection } from './orb-config'
 export type TrayMenuAction =
   | 'toggle-visibility'
   | 'new-conversation'
+  | 'connected-accounts'
+  | 'use-accounts'
   | 'recover'
   | 'restart-voice'
   | 'enroll-voice'
@@ -42,7 +44,7 @@ function backendMenu(snapshot: TrayMenuSnapshot, { active, options }: TrayBacken
   }
 }
 
-export function computeTrayMenuItems(snapshot: TrayMenuSnapshot, backends?: TrayBackends): TrayMenuItemSpec[] {
+export function computeTrayMenuItems(snapshot: TrayMenuSnapshot, backends?: TrayBackends, accountsArmed = false): TrayMenuItemSpec[] {
   const voice = snapshot.voice
   const enrolling = !!voice?.enrolling
   const enrollEnabled = Boolean(
@@ -66,6 +68,10 @@ export function computeTrayMenuItems(snapshot: TrayMenuSnapshot, backends?: Tray
   ]
 
   if (backends) items.push(backendMenu(snapshot, backends))
+  items.push({ type: 'item', id: 'connected-accounts', label: 'Email & Calendar…', enabled: true })
+  if (backends && ['antigravity', 'claude-code', 'codex'].includes(backends.active)) {
+    items.push({ type: 'item', id: 'use-accounts', label: accountsArmed ? 'Cancel account access for next request' : 'Use accounts for next request…', enabled: canChangeBackend(snapshot) })
+  }
 
   if (snapshot.busy && snapshot.state === 'offline') {
     items.push({ type: 'item', id: 'recover', label: 'Check run', enabled: true })

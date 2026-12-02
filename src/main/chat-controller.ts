@@ -2,9 +2,17 @@ import type { ChatSnapshot } from '../shared/chat'
 import { randomUUID } from 'node:crypto'
 import { EventRecoveryGap, RunStartUncertain, type HermesClient } from './hermes-client'
 export const PROGRESS_NOTICE = 'Still working on it…'
+export type ChatClient = Pick<HermesClient, 'start' | 'events' | 'stop'> & Partial<Pick<HermesClient, 'status' | 'approval' | 'resetSession' | 'prepareSession'>>
+export interface ConnectedTurn {
+  client: ChatClient
+  cancel: () => void
+  finish: (status: string) => void
+}
+
 export class ChatController {
   snapshot: ChatSnapshot = { state: 'idle', user: '', answer: '', notice: '', busy: false, stopping: false, inputOpen: false }
   private run?: string
+  private connectedTurn?: ConnectedTurn
   private approval?: { id: string; request: string; run: string; spent: boolean }
   private settledApprovals = new Set<string>()
   private approvalTimer?: ReturnType<typeof setTimeout>
@@ -29,7 +37,9 @@ export class ChatController {
   onProgress?: (origin: 'text' | 'voice') => void
   /** A run finished; delegations counts the sub-agents it started (results may arrive later). */
   onCompleted?: (run: { output: string; delegations: number }) => void
-  constructor(private client: Pick<HermesClient, 'start' | 'events' | 'stop'> & Partial<Pick<HermesClient, 'status' | 'approval' | 'resetSession' | 'prepareSession'>>, private changed: (snapshot: ChatSnapshot) => void) {}
+  openConnectedTurn?: (signal: AbortSignal) => Promise<ConnectedTurn> | undefined
+  constructor(private client: ChatClient, private changed: (snapshot: ChatSnapshot) => void) {}
+  private get runClient() { return this.connectedTurn?.client ?? this.client }
   replaceClient(client: ChatController['client']): void {
     if (this.snapshot.busy || this.snapshot.stopping) throw new Error('A conversation is still active')
     this.client = client
@@ -82,12 +92,15 @@ export class ChatController {
     clearTimeout(this.progressTimer)
     this.generation++
     this.streamAbort?.abort()
+    const connected = this.connectedTurn
+    this.connectedTurn = undefined
+    connected?.finish(status)
     this.clearApproval()
     this.run = undefined
     this.publish({ speech: { id: this.speechId, text: typeof output === 'string' ? output : this.speechText, phase: status === 'completed' ? 'complete' : 'failed' }, approval: undefined, busy: false, stopping: false, state: ['completed', 'cancelled'].includes(status) ? 'idle' : 'offline',
       notice: status === 'completed' ? '' : status === 'cancelled' ? 'Stopped.' : notice || `Run ${status}.`,
       answer: status === 'completed' && typeof output === 'string' ? output.slice(0, 100_000) : this.snapshot.answer })
-    if (status === 'completed') this.onCompleted?.({ output: typeof output === 'string' ? output : this.snapshot.answer, delegations: this.delegations })
+    if (!connected && status === 'completed') this.onCompleted?.({ output: typeof output === 'string' ? output : this.snapshot.answer, delegations: this.delegations })
     this.finishReset()
   }
   expireApproval(id: string) {
@@ -99,10 +112,11 @@ export class ChatController {
     const payload = value as Record<string, unknown>
     if (Object.keys(payload).length !== 2 || typeof payload.id !== 'string' || typeof payload.choice !== 'string' || !['once', 'deny'].includes(payload.choice)) return
     const approval = this.approval
-    if (!approval || approval.id !== payload.id || approval.run !== this.run || approval.spent || this.snapshot.stopping || !this.client.approval) return
+    const client = this.runClient
+    if (!approval || approval.id !== payload.id || approval.run !== this.run || approval.spent || this.snapshot.stopping || !client.approval) return
     approval.spent = true
     this.publish({ approval: { ...this.snapshot.approval!, pending: true }, notice: 'Sending decision… awaiting backend confirmation.' })
-    try { await this.client.approval(approval.run, approval.request, payload.choice as 'once' | 'deny') }
+    try { await client.approval(approval.run, approval.request, payload.choice as 'once' | 'deny') }
     catch {
       if (this.approval !== approval) return
       this.approvalDisarmed = true
@@ -124,13 +138,21 @@ export class ChatController {
     this.delegations = 0
     this.lastReplyAt = Date.now()
     this.scheduleProgress(generation, this.progressAfterMs)
+    let connectedRequest = false
     try {
-      this.run = await this.client.start(text.trim())
+      const connected = this.openConnectedTurn?.(this.streamAbort.signal)
+      if (connected) {
+        connectedRequest = true
+        this.connectedTurn = await connected
+        if (this.snapshot.stopping) { this.finish('cancelled'); return }
+      }
+      const client = this.runClient
+      this.run = await client.start(text.trim())
       // Start the confirmation stream while Stop/readback are in flight. A
       // slow status request must not prevent terminal SSE confirmation.
       if (this.snapshot.stopping) void this.stop()
       if (generation !== this.generation) return
-      for await (const { data } of this.client.events(this.run!, this.streamAbort.signal)) {
+      for await (const { data } of client.events(this.run!, this.streamAbort.signal)) {
         if (generation !== this.generation) return
         if (data.run_id !== undefined && data.run_id !== this.run) continue
         // Deltas are provisional: Hermes can later identify them as interim.
@@ -186,8 +208,13 @@ export class ChatController {
             return
         }
       }
+      if (connectedRequest && generation === this.generation) this.finish('failed', undefined, 'The connected request ended before it was confirmed.')
     } catch (error) {
       if (generation !== this.generation) return
+      if (connectedRequest) {
+        this.finish(this.snapshot.stopping ? 'cancelled' : 'failed', undefined, 'The connected request could not start or finish. Check the backend and account settings.')
+        return
+      }
       clearTimeout(this.progressTimer)
       this.clearApproval()
       this.publish({ approval: undefined })
@@ -198,15 +225,17 @@ export class ChatController {
   async stop() {
     if (!this.snapshot.busy) return
     this.approvalDisarmed = true
+    this.connectedTurn?.cancel()
     this.clearApproval()
     this.publish({ approval: undefined, stopping: true, notice: 'Stopping… awaiting confirmation.' })
     if (this.run) {
       const run = this.run
+      const client = this.runClient
       try {
-        await this.client.stop(run)
-        if (this.client.status) for (let attempt = 0; attempt < 6; attempt++) {
+        await client.stop(run)
+        if (client.status) for (let attempt = 0; attempt < 6; attempt++) {
           if (this.run !== run) return
-          const result = await this.client.status(run)
+          const result = await client.status(run)
           if (this.run !== run) return
           const status = result.status
           if (['completed', 'cancelled', 'failed', 'interrupted'].includes(String(status))) {
@@ -215,16 +244,17 @@ export class ChatController {
           }
           if (attempt < 5) await new Promise(resolve => setTimeout(resolve, 200))
         }
-        if (this.run === run && this.client.status) this.publish({ stopping: false, notice: 'Run is still active. Stop not yet confirmed; try Stop again.' })
+        if (this.run === run && client.status) this.publish({ stopping: false, notice: 'Run is still active. Stop not yet confirmed; try Stop again.' })
       }
       catch { if (this.run === run) this.publish({ state: 'offline', stopping: false, notice: 'Stop could not be confirmed. Run may still be active.' }) }
     } else if (this.snapshot.state === 'offline') this.publish({ stopping: false, notice: 'Run ID is unknown. Stop cannot be confirmed; check the gateway before restarting Orb.' })
   }
   async recover() {
     const run = this.run
-    if (!run || !this.client.status || this.snapshot.state !== 'offline') return
+    const client = this.runClient
+    if (!run || !client.status || this.snapshot.state !== 'offline') return
     try {
-      const result = await this.client.status(run)
+      const result = await client.status(run)
       if (this.run !== run) return
       if (result.run_id !== run) throw new Error('Foreign run status')
       if (['completed', 'cancelled', 'failed', 'interrupted'].includes(String(result.status))) this.finish(String(result.status), result.output)
