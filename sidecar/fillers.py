@@ -26,3 +26,10 @@ PROGRESS = (
     'Still working. Thoroughness takes time, a concept you may find unfamiliar.',
     'Bear with me. This one is more involved than you made it sound.',
 )
+
+# Spoken once when a tool is still delaying the reply (main decides when).
+TOOLS = (
+    'Checking a few things first. Do try to be patient.',
+    'Looking that up. Some of us verify before we speak.',
+    'Consulting my tools. This will be worth the wait.',
+)

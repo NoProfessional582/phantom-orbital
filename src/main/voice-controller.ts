@@ -80,9 +80,11 @@ export class VoiceController {
     this.expiry.unref?.()
   }
   /** The reply has gone quiet for a while: a voice request also hears a short local line. */
-  progress(origin: 'text' | 'voice') {
-    if (origin === 'voice' && this.voiceRun && this.snapshot.enabled && this.snapshot.ready && !this.snapshot.muted && !this.stream?.sent) this.send({ type: 'progress' })
+  progress(origin: 'text' | 'voice', kind: 'progress' | 'tools' = 'progress') {
+    if (origin === 'voice' && this.voiceRun && this.snapshot.enabled && this.snapshot.ready && !this.snapshot.muted && !this.stream?.sent) this.send({ type: kind })
   }
+  /** A tool is delaying the reply: a voice request hears a short local line, once. */
+  toolProgress(origin: 'text' | 'voice') { this.progress(origin, 'tools') }
   activation(enabled: boolean) {
     this.setMode(enabled ? 'active' : 'voice')
   }

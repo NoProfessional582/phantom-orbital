@@ -8,8 +8,8 @@ import { isAbsolute, join, resolve } from 'node:path'
 
 export interface PersonaVoice { model: string; lengthScale: number; noiseScale: number; noiseW: number; volume: number }
 /** Built-in lines the persona shows or says; {{name}} and {{user}} are filled in. */
-export interface PersonaMessages { stillWorking: string; backgroundDone: string; voicePreview: string }
-export interface Persona { name: string; wakePhrase: string; personality: string; voice: PersonaVoice; fillers: string[]; progress: string[]; messages: PersonaMessages }
+export interface PersonaMessages { stillWorking: string; usingTools: string; backgroundDone: string; voicePreview: string }
+export interface Persona { name: string; wakePhrase: string; personality: string; voice: PersonaVoice; fillers: string[]; progress: string[]; tools: string[]; messages: PersonaMessages }
 export type CliHarnessConfig = ({ type: 'claude-code' } | { type: 'codex' }) & {
   command: string
   model?: string
@@ -37,6 +37,7 @@ const BACKEND_TYPES = Object.keys(MODEL_PRESETS) as HarnessConfig['type'][]
 
 export const DEFAULT_MESSAGES: PersonaMessages = {
   stillWorking: 'Still working on it…',
+  usingTools: 'Using tools…',
   backgroundDone: '{{name}} finished a background task',
   voicePreview: 'Hello {{user}}. I am {{name}}, speaking locally on this computer.'
 }
@@ -85,12 +86,13 @@ export function loadPersona(dir: string): Persona {
     volume: number(voiceRaw.volume, 'voice.volume', 0.05, 1, DEFAULT_VOICE.volume)
   }
   // fillers: said when a voice request is captured. progress: said when a reply goes quiet for a while.
-  const lines = (field: 'fillers' | 'progress') => {
+  // tools: said once when a tool is still delaying the reply a few seconds after it starts.
+  const lines = (field: 'fillers' | 'progress' | 'tools') => {
     const value = raw[field]
     if (value !== undefined && (!Array.isArray(value) || value.length > 40)) fail(`${field} must be a list of at most 40 short lines`)
     return ((value as unknown[] | undefined) ?? []).map((line, i) => text(line, `${field}[${i}]`, 80))
   }
-  const fillers = lines('fillers'), progress = lines('progress')
+  const fillers = lines('fillers'), progress = lines('progress'), tools = lines('tools')
   const messagesRaw = object(raw.messages, 'messages')
   const messages = Object.fromEntries((Object.keys(DEFAULT_MESSAGES) as (keyof PersonaMessages)[])
     .map(key => [key, text(messagesRaw[key], `messages.${key}`, 160, DEFAULT_MESSAGES[key])])) as unknown as PersonaMessages
@@ -98,7 +100,7 @@ export function loadPersona(dir: string): Persona {
   const personalityPath = join(dir, 'personality.md')
   if (existsSync(personalityPath)) personality = readFileSync(personalityPath, 'utf8').replace(/^﻿/, '').trim()
   if (personality.length > 20_000) fail('personality.md must be under 20,000 characters')
-  return { name, wakePhrase, personality, voice, fillers, progress, messages }
+  return { name, wakePhrase, personality, voice, fillers, progress, tools, messages }
 }
 
 function modelName(type: HarnessConfig['type'], value: unknown): string {

@@ -140,6 +140,7 @@ function create() {
   })
   if (configError) chat.warn(configError)
   chat.onProgress = origin => voice?.progress(origin)
+  chat.onToolProgress = origin => voice?.toolProgress(origin)
   chat.openConnectedTurn = signal => {
     accountTurn?.abort()
     accountTurn = undefined
@@ -152,6 +153,7 @@ function create() {
     })
   }
   chat.progressNotice = personaMessage(config, 'stillWorking')
+  chat.toolNotice = personaMessage(config, 'usingTools')
   activateBackend(client)
   restoreAccountAccess()
   if (!gallery && !uiPreview) {
@@ -165,7 +167,7 @@ function create() {
       } else voice?.receive(message)
     }, () => voice?.disconnected(), mock && process.argv.includes('--voice-smoke'),
     join(app.getPath('userData'), 'voice-profiles', 'registered.json'),
-    config && { wakePhrase: config.persona.wakePhrase, voice: config.persona.voice, fillers: config.persona.fillers, progress: config.persona.progress, speakerFilter: config.speakerFilter })
+    config && { wakePhrase: config.persona.wakePhrase, voice: config.persona.voice, fillers: config.persona.fillers, progress: config.persona.progress, tools: config.persona.tools, speakerFilter: config.speakerFilter })
   }
   const { x, y } = safePosition()
   win = new BrowserWindow({

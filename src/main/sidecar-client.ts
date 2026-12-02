@@ -12,7 +12,7 @@ export class SidecarClient {
   private restarts = 0
   private restarting?: Promise<void>
   get pid() { return this.child?.pid }
-  constructor(private root: string, private receive: (message: Record<string, unknown>) => void, private disconnected: () => void, private synthetic = false, private profilePath?: string, private persona?: { wakePhrase: string; voice: object; fillers: string[]; progress: string[]; speakerFilter: boolean }) {}
+  constructor(private root: string, private receive: (message: Record<string, unknown>) => void, private disconnected: () => void, private synthetic = false, private profilePath?: string, private persona?: { wakePhrase: string; voice: object; fillers: string[]; progress: string[]; tools: string[]; speakerFilter: boolean }) {}
   start(): Promise<void> {
     if (this.child) return Promise.reject(new Error('Local sidecar already started'))
     this.closing = false

@@ -27,8 +27,14 @@
     "Still working. Thoroughness takes time, a concept you may find unfamiliar.",
     "Bear with me. This one is more involved than you made it sound."
   ],
+  "tools": [
+    "Checking a few things first. Do try to be patient.",
+    "Looking that up. Some of us verify before we speak.",
+    "Consulting my tools. This will be worth the wait."
+  ],
   "messages": {
     "stillWorking": "Still working. Perfection takes a little longer than you'd like.",
+    "usingTools": "Checking a few things first. Try to contain your impatience.",
     "backgroundDone": "{{name}} finished your background task. You're welcome.",
     "voicePreview": "Hello {{user}}. I am {{name}}, running entirely on this computer. Try not to be intimidated."
   }

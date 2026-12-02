@@ -37,3 +37,17 @@ def test_progress_is_silent_when_voice_is_off_or_a_reply_is_streaming():
         await engine.wait()
         assert audio.played == []
     asyncio.run(run())
+
+
+def test_tools_plays_one_cached_tool_line():
+    async def run():
+        audio = Audio()
+        engine = Engine(Models(), audio, [].append, None,
+                        persona=Persona(fillers=(), progress=(), speaker_filter=False, tools=('Checking.',)))
+        await engine.command({'type': 'voice-mode', 'mode': 'voice', 'revision': 1})
+        await engine.filler_prewarm
+        assert list(engine.tools_cache) == ['Checking.']
+        await engine.command({'type': 'tools'})
+        await engine.wait()
+        assert audio.played == [(100, 22050)]
+    asyncio.run(run())

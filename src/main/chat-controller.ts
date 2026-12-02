@@ -2,6 +2,7 @@ import type { ChatSnapshot } from '../shared/chat'
 import { randomUUID } from 'node:crypto'
 import { EventRecoveryGap, RunStartUncertain, type HermesClient } from './hermes-client'
 export const PROGRESS_NOTICE = 'Still working on it…'
+export const TOOL_NOTICE = 'Using tools…'
 export type ChatClient = Pick<HermesClient, 'start' | 'events' | 'stop'> & Partial<Pick<HermesClient, 'status' | 'approval' | 'resetSession' | 'prepareSession'>>
 export interface ConnectedTurn {
   client: ChatClient
@@ -31,6 +32,14 @@ export class ChatController {
   /** The caption for a long quiet wait (the persona's own words). */
   progressNotice = PROGRESS_NOTICE
   private progressTimer?: ReturnType<typeof setTimeout>
+  /** The caption while a tool runs (the persona's own words). */
+  toolNotice = TOOL_NOTICE
+  /** A tool still running this long after it started is announced once per request. */
+  toolProgressAfterMs = 3_000
+  private toolTimer?: ReturnType<typeof setTimeout>
+  private toolAnnounced = false
+  /** A tool is delaying the reply; the origin decides whether it is also spoken. */
+  onToolProgress?: (origin: 'text' | 'voice') => void
   private lastReplyAt = 0
   private delegations = 0
   /** A long quiet wait; the origin decides whether it is also spoken. */
@@ -88,8 +97,25 @@ export class ChatController {
     }, delay)
     this.progressTimer.unref?.()
   }
+  private scheduleToolProgress(generation: number) {
+    if (this.toolAnnounced || this.toolTimer) return
+    this.toolTimer = setTimeout(() => {
+      this.toolTimer = undefined
+      if (generation !== this.generation || !this.snapshot.busy || !this.activeTools) return
+      // An approval card or Stop already tells the user what is happening.
+      if (this.snapshot.approval || this.snapshot.stopping) return
+      this.toolAnnounced = true
+      this.onToolProgress?.(this.snapshot.inputOrigin ?? 'text')
+    }, this.toolProgressAfterMs)
+    this.toolTimer.unref?.()
+  }
+  private clearToolProgress() {
+    clearTimeout(this.toolTimer)
+    this.toolTimer = undefined
+  }
   private finish(status: string, output?: unknown, notice?: string) {
     clearTimeout(this.progressTimer)
+    this.clearToolProgress()
     this.generation++
     this.streamAbort?.abort()
     const connected = this.connectedTurn
@@ -135,6 +161,8 @@ export class ChatController {
     this.settledApprovals.clear()
     this.approvalDisarmed = false
     this.activeTools = 0
+    this.clearToolProgress()
+    this.toolAnnounced = false
     this.delegations = 0
     this.lastReplyAt = Date.now()
     this.scheduleProgress(generation, this.progressAfterMs)
@@ -187,10 +215,11 @@ export class ChatController {
           case 'tool.started': case 'subagent.start':
             if (data.event === 'tool.started' && data.tool === 'delegate_task') this.delegations++
             this.activeTools++
-            this.publish({ state: 'working', notice: this.snapshot.stopping ? this.snapshot.notice : 'Using tools…' }); break
+            this.scheduleToolProgress(generation)
+            this.publish({ state: 'working', notice: this.snapshot.stopping ? this.snapshot.notice : this.toolNotice }); break
           case 'tool.completed': case 'subagent.complete':
             this.activeTools = Math.max(0, this.activeTools - 1)
-            this.publish({ state: this.activeTools ? 'working' : 'thinking', notice: this.snapshot.stopping ? this.snapshot.notice : this.activeTools ? 'Using tools…' : '' }); break
+            this.publish({ state: this.activeTools ? 'working' : 'thinking', notice: this.snapshot.stopping ? this.snapshot.notice : this.activeTools ? this.toolNotice : '' }); break
           case 'message.delta': if (typeof data.delta === 'string') {
             this.speechText = (this.speechText + data.delta).slice(0, 100_001)
             this.lastReplyAt = Date.now()
@@ -217,6 +246,7 @@ export class ChatController {
         return
       }
       clearTimeout(this.progressTimer)
+      this.clearToolProgress()
       this.clearApproval()
       this.publish({ approval: undefined })
       const uncertain = error instanceof RunStartUncertain

@@ -21,3 +21,9 @@ def test_persona_overrides_voice_wake_and_fillers():
 def test_invalid_persona_rejected(raw):
     with pytest.raises(ValueError):
         parse(json.dumps(raw))
+
+
+def test_tools_lines_are_parsed_and_validated():
+    assert parse(json.dumps({'tools': [' Checking. ']})).tools == ('Checking.',)
+    with pytest.raises(ValueError):
+        parse(json.dumps({'tools': ['x' * 81]}))

@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 import json
 import os
 import re
-from fillers import PHRASES, PROGRESS
+from fillers import PHRASES, PROGRESS, TOOLS
 
 DEFAULT_WAKE_PHRASE = 'Hey Megan'
 VOICE_ID = re.compile(r'^[a-z]{2,3}_[A-Z]{2}-[a-z0-9_]+-(?:x_low|low|medium|high)$')
@@ -31,6 +31,8 @@ class Persona:
     progress: tuple = PROGRESS
     # Main always sends the configured value; the bare default keeps the filter on.
     speaker_filter: bool = True
+    # Spoken once when a tool is still delaying the reply (main decides when).
+    tools: tuple = TOOLS
 
 
 def _number(raw, key, low, high, default):
@@ -56,15 +58,17 @@ def parse(text):
                   _number(v, 'noiseW', 0, 1.5, Voice.noise_w),
                   _number(v, 'volume', .05, 1, Voice.volume))
     fillers, progress = raw.get('fillers', list(PHRASES)), raw.get('progress', list(PROGRESS))
-    for lines in (fillers, progress):
+    tools = raw.get('tools', list(TOOLS))
+    for lines in (fillers, progress, tools):
         if (not isinstance(lines, list) or len(lines) > 40
                 or any(not isinstance(line, str) or not line.strip() or len(line) > 80 for line in lines)):
-            raise ValueError('persona fillers/progress invalid')
+            raise ValueError('persona fillers/progress/tools invalid')
     speaker_filter = raw.get('speakerFilter', True)
     if not isinstance(speaker_filter, bool):
         raise ValueError('persona speakerFilter invalid')
     return Persona(phrase, voice, tuple(line.strip() for line in fillers),
-                   tuple(line.strip() for line in progress), speaker_filter)
+                   tuple(line.strip() for line in progress), speaker_filter,
+                   tuple(line.strip() for line in tools))
 
 
 def from_env():

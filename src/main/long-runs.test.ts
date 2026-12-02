@@ -70,6 +70,47 @@ test('voice progress is spoken only for an active voice request', () => {
   expect(sent.filter(m => m.type === 'progress')).toHaveLength(1)
 })
 
+test('a slow tool shows the tool caption and is announced once per request', async () => {
+  const notices: string[] = [], announced: string[] = []
+  const chat = new ChatController(slowRun([
+    [0, { event: 'tool.started', tool: 'search' }], [60, { event: 'tool.completed', tool: 'search' }],
+    [0, { event: 'tool.started', tool: 'read' }], [60, { event: 'tool.completed', tool: 'read' }],
+    [0, { event: 'message.delta', delta: 'Found it.' }], [0, { event: 'run.completed', output: 'Found it.' }]
+  ]), s => notices.push(s.notice))
+  chat.toolNotice = 'Checking a few things first.'
+  chat.toolProgressAfterMs = 30
+  chat.onToolProgress = origin => announced.push(origin)
+  await chat.submit('what is on my calendar', 'voice')
+  expect(notices).toContain('Checking a few things first.')
+  expect(announced).toEqual(['voice']) // two slow tools, one announcement
+  expect(chat.snapshot.notice).toBe('')
+})
+
+test('a quick tool is not announced', async () => {
+  const announced: string[] = []
+  const chat = new ChatController(slowRun([
+    [0, { event: 'tool.started', tool: 'search' }], [5, { event: 'tool.completed', tool: 'search' }],
+    [80, { event: 'run.completed', output: 'Done.' }]
+  ]), () => {})
+  chat.toolProgressAfterMs = 40
+  chat.onToolProgress = origin => announced.push(origin)
+  await chat.submit('quick one', 'voice')
+  await wait(60)
+  expect(announced).toEqual([])
+})
+
+test('the tool line is spoken only for an active voice request', () => {
+  const sent: Record<string, unknown>[] = []
+  const chat = new ChatController({ async start() { return 'r' }, async *events() {}, async stop() {} }, () => {})
+  const voice = new VoiceController(chat, m => sent.push(m as Record<string, unknown>), () => {})
+  voice.receive({ type: 'ready' }); voice.mode(true)
+  voice.chatChanged({ ...chat.snapshot, busy: true, inputOrigin: 'voice', speech: { id: 's', text: '', phase: 'stream' } })
+  voice.toolProgress('text')
+  expect(sent.some(m => m.type === 'tools')).toBe(false)
+  voice.toolProgress('voice')
+  expect(sent.filter(m => m.type === 'tools')).toHaveLength(1)
+})
+
 // Shapes taken from a real Hermes background run (paths made up).
 const DELIVERY = '[ASYNC DELEGATION BATCH COMPLETE — deleg_ab12]\nA background fan-out unit you dispatched earlier — 1 subagent(s) — has finished; its consolidated results are below.\n\nDispatched: 2026-10-16 19:38:08 (10s ago)\n\n--- ✓ TASK 1/1: Work out the sum of 1 to 200.  (status=completed, api_calls=3, 10.72s) ---\nThe sum is 20,100.\nFull live transcript (complete tool/assistant trace): C:\Users\alex\task-0.log'
 const dispatch = (id: string, delegation: string, count = 1): SessionMessage => ({ id, role: 'tool', text: '', reply: false, dispatch: { delegation, count } })

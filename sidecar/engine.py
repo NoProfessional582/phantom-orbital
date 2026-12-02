@@ -43,6 +43,7 @@ class Engine:
         self.filler_stop = threading.Event()
         self.filler_cache = {}
         self.progress_cache = {}
+        self.tools_cache = {}
         self.filler_last = None
         self.filler_prewarm = None
         self.filler_waiting = None
@@ -214,7 +215,8 @@ class Engine:
             self.activation = mode == 'active' and self.voice_ready()
             if (self.enabled and (self.filler_prewarm is None or self.filler_prewarm.done())
                     and (len(self.filler_cache) < len(self.persona.fillers)
-                         or len(self.progress_cache) < len(self.persona.progress))):
+                         or len(self.progress_cache) < len(self.persona.progress)
+                         or len(self.tools_cache) < len(self.persona.tools))):
                 self.filler_prewarm = asyncio.create_task(self.prewarm_fillers())
             if mode == 'active' and not self.activation:
                 self.emit({'type': 'wake-error', 'message': 'Not enrolled. Choose Enroll voice before Active.'})
@@ -225,6 +227,9 @@ class Engine:
             return
         if kind == 'progress':
             self.start_progress()
+            return
+        if kind == 'tools':
+            self.start_progress(self.tools_cache)
             return
         if kind == 'followup':
             identity = data.get('id')
@@ -450,9 +455,10 @@ class Engine:
         return cache[text]
 
     async def prewarm_fillers(self):
-        """Synthesize filler and progress lines ahead of time so one plays instantly."""
+        """Synthesize filler, progress and tool lines ahead of time so one plays instantly."""
         try:
-            for lines, cache in ((self.persona.fillers, self.filler_cache), (self.persona.progress, self.progress_cache)):
+            for lines, cache in ((self.persona.fillers, self.filler_cache), (self.persona.progress, self.progress_cache),
+                                 (self.persona.tools, self.tools_cache)):
                 for text in lines:
                     if text not in cache:
                         async with self.inference:
@@ -460,16 +466,17 @@ class Engine:
         except Exception:
             pass  # fillers are optional; a real synthesis failure surfaces on replies
 
-    def start_progress(self):
-        """A long wait: play one ready progress line now; never wait for synthesis."""
+    def start_progress(self, cache=None):
+        """A long wait or a slow tool: play one ready line now; never wait for synthesis."""
+        cache = self.progress_cache if cache is None else cache
         # A reply's stream opens before any text; only one that has started speaking blocks this.
         stream = self.speech_stream
-        if (not self.enabled or self.muted or self.enrollment or not self.progress_cache
+        if (not self.enabled or self.muted or self.enrollment or not cache
                 or stream and (stream['seq'] or stream['queue'])):
             return
-        text = random.choice(list(self.progress_cache))
+        text = random.choice(list(cache))
         self.filler_stop = threading.Event()
-        self.launch(self.speak_filler(self.progress_cache[text], self.filler_stop, delay=0))
+        self.launch(self.speak_filler(cache[text], self.filler_stop, delay=0))
 
     def start_filler(self, pcm):
         """Capture completion only; use ready audio, never wait for synthesis."""

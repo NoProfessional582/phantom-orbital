@@ -1,8 +1,8 @@
 """Capture-end fillers: local, cached, concurrent with STT, serialized with replies."""
 import asyncio
 from engine import Engine
-from fillers import PHRASES, PROGRESS
-WARMED = PHRASES + PROGRESS  # every line synthesized ahead of time
+from fillers import PHRASES, PROGRESS, TOOLS
+WARMED = PHRASES + PROGRESS + TOOLS  # every line synthesized ahead of time
 from test_engine import Models, Audio, AcceptedFilter
 import threading
 import numpy as np
