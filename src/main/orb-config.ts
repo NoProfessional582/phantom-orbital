@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 
 // orb.config.json (gitignored) picks the persona pack, the user and the AI harness.
@@ -9,11 +10,30 @@ export interface PersonaVoice { model: string; lengthScale: number; noiseScale: 
 /** Built-in lines the persona shows or says; {{name}} and {{user}} are filled in. */
 export interface PersonaMessages { stillWorking: string; backgroundDone: string; voicePreview: string }
 export interface Persona { name: string; wakePhrase: string; personality: string; voice: PersonaVoice; fillers: string[]; progress: string[]; messages: PersonaMessages }
+export type CliHarnessConfig = ({ type: 'claude-code' } | { type: 'codex' }) & {
+  command: string
+  model?: string
+  workspace?: string
+  sendPersonality: boolean
+}
 export type HarnessConfig =
   | { type: 'hermes'; endpoint?: string; home?: string; profile?: string }
   | { type: 'openai'; endpoint: string; model: string; apiKeyEnv?: string; apiKeyFile?: string; sendPersonality: boolean }
   | { type: 'antigravity'; command: string; model: string; effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max'; mode: 'default' | 'accept-edits' | 'auto' | 'plan'; workspace?: string; sendPersonality: boolean }
-export interface OrbConfig { user: { name: string }; persona: Persona; harness: HarnessConfig; speakerFilter: boolean }
+  | CliHarnessConfig
+export type BackendSelection = { type: HarnessConfig['type']; model?: string }
+export type BackendOption = BackendSelection & { models: string[] }
+interface BackendConfig { harness: HarnessConfig; backendOptions: BackendOption[] }
+export interface OrbConfig extends BackendConfig { user: { name: string }; persona: Persona; speakerFilter: boolean }
+
+const MODEL_PRESETS: Record<HarnessConfig['type'], readonly string[]> = {
+  antigravity: ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.8-flash-low'],
+  'claude-code': ['sonnet', 'opus', 'haiku'],
+  codex: ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra'],
+  hermes: [],
+  openai: []
+}
+const BACKEND_TYPES = Object.keys(MODEL_PRESETS) as HarnessConfig['type'][]
 
 export const DEFAULT_MESSAGES: PersonaMessages = {
   stillWorking: 'Still working on it…',
@@ -81,6 +101,13 @@ export function loadPersona(dir: string): Persona {
   return { name, wakePhrase, personality, voice, fillers, progress, messages }
 }
 
+function modelName(type: HarnessConfig['type'], value: unknown): string {
+  const model = text(value, 'harness.model', type === 'antigravity' ? 100 : 200)
+  if (type === 'antigravity' && !/^[A-Za-z0-9._-]+$/.test(model)) fail('harness.model may contain only letters, digits, ., _ and -')
+  if ((type === 'claude-code' || type === 'codex') && !/^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$/.test(model)) fail('harness.model must be a model name or identifier')
+  return model
+}
+
 function harness(raw: Record<string, unknown>): HarnessConfig {
   const type = raw.type ?? 'hermes'
   if (type === 'hermes') {
@@ -97,7 +124,7 @@ function harness(raw: Record<string, unknown>): HarnessConfig {
     return {
       type,
       endpoint: text(raw.endpoint, 'harness.endpoint', 300),
-      model: text(raw.model, 'harness.model', 200),
+      model: modelName(type, raw.model),
       apiKeyEnv: raw.apiKeyEnv === undefined ? undefined : text(raw.apiKeyEnv, 'harness.apiKeyEnv', 100),
       apiKeyFile: raw.apiKeyFile === undefined ? undefined : text(raw.apiKeyFile, 'harness.apiKeyFile', 300),
       sendPersonality: raw.sendPersonality === undefined ? true : raw.sendPersonality === true
@@ -106,8 +133,7 @@ function harness(raw: Record<string, unknown>): HarnessConfig {
   if (type === 'antigravity') {
     const command = text(raw.command, 'harness.command', 300, 'agy')
     if (/\.(?:cmd|bat)$/i.test(command)) fail('harness.command cannot be a .cmd or .bat shim; point it at agy or agy.exe')
-    const model = text(raw.model, 'harness.model', 100, 'gemini-4-hydrogen')
-    if (!/^[A-Za-z0-9._-]{1,100}$/.test(model)) fail('harness.model may contain only letters, digits, ., _ and -')
+    const model = raw.model === undefined ? 'gemini-4-hydrogen' : modelName(type, raw.model)
     const effortValues = ['low', 'medium', 'high', 'xhigh', 'max'] as const
     let effort: typeof effortValues[number] | undefined
     if (raw.effort === undefined) effort = raw.model === undefined ? 'medium' : undefined
@@ -126,20 +152,100 @@ function harness(raw: Record<string, unknown>): HarnessConfig {
       sendPersonality: raw.sendPersonality === undefined ? true : raw.sendPersonality === true
     }
   }
-  fail('harness.type must be "hermes", "openai" or "antigravity"')
+  if (type === 'claude-code' || type === 'codex') {
+    const executable = type === 'claude-code' ? 'claude' : 'codex'
+    const command = text(raw.command, 'harness.command', 300, executable)
+    if (/\.(?:cmd|bat)$/i.test(command)) fail(`harness.command cannot be a .cmd or .bat shim. Use ${executable} or ${executable}.exe.`)
+    const model = raw.model === undefined ? undefined : modelName(type, raw.model)
+    if (raw.sendPersonality !== undefined && typeof raw.sendPersonality !== 'boolean') fail('harness.sendPersonality must be true or false')
+    return {
+      type, command, model,
+      workspace: raw.workspace === undefined ? undefined : text(raw.workspace, 'harness.workspace', 300),
+      sendPersonality: raw.sendPersonality !== false
+    }
+  }
+  fail('harness.type must be "hermes", "openai", "antigravity", "claude-code" or "codex"')
+}
+
+function configPath(root: string, env: NodeJS.ProcessEnv): string {
+  return env.ORB_CONFIG ? resolve(root, env.ORB_CONFIG) : join(root, 'orb.config.json')
+}
+
+function readConfig(path: string): Record<string, unknown> {
+  return existsSync(path) ? readJson(path, 'orb.config.json') : {}
+}
+
+function backendConfig(raw: Record<string, unknown>): BackendConfig {
+  const active = object(raw.harness, 'harness')
+  const current = harness(active)
+  const saved = object(raw.backends, 'backends')
+  const backendOptions: BackendOption[] = []
+  for (const type of BACKEND_TYPES) {
+    if (type === 'openai' && type !== current.type && saved[type] === undefined) continue
+    if (type === 'hermes') { backendOptions.push({ type, models: [] }); continue }
+    const entry = type === current.type ? active : object(saved[type], `backends.${type}`)
+    const models = entry.models ?? []
+    if (!Array.isArray(models)) fail(`models for ${type} must be a list of model IDs`)
+    const model = entry.model === undefined ? undefined : modelName(type, entry.model)
+    const choices = [...(model ? [model] : []), ...MODEL_PRESETS[type], ...models.map(value => modelName(type, value))]
+    backendOptions.push({ type, model, models: [...new Set(choices)] })
+  }
+  return { harness: current, backendOptions }
+}
+
+/** Prepare and validate a menu choice before replacing the active client or config file. */
+export function prepareBackendChange(root: string, selection: BackendSelection, env: NodeJS.ProcessEnv = process.env) {
+  const path = configPath(root, env)
+  const raw = readConfig(path)
+  const current = backendConfig(raw)
+  const option = current.backendOptions.find(item => item.type === selection.type)
+  if (!option || (selection.model === undefined ? selection.type === 'openai' : !option.models.includes(selection.model))) fail('the selected backend model is unavailable')
+
+  const active = object(raw.harness, 'harness')
+  const saved = object(raw.backends, 'backends')
+  const switching = selection.type !== current.harness.type
+  const next: Record<string, unknown> = !switching
+    ? { ...active, type: selection.type }
+    : { ...object(saved[selection.type], `backends.${selection.type}`), type: selection.type }
+  if (option.model !== selection.model) {
+    if (selection.type === 'antigravity') delete next.effort
+    // Keep a manually configured model selectable after its first replacement.
+    if (option.model && !MODEL_PRESETS[selection.type].includes(option.model)) {
+      const extras = Array.isArray(next.models) ? next.models.map(value => modelName(selection.type, value)) : []
+      next.models = [...new Set([option.model, ...extras])]
+    }
+  }
+  if (selection.model === undefined) delete next.model
+  else next.model = selection.model
+  const backends = { ...saved }
+  if (switching) {
+    backends[current.harness.type] = active
+    delete backends[selection.type]
+  }
+  const updated = { ...raw, harness: next, backends }
+  return {
+    ...backendConfig(updated),
+    save() {
+      const temporary = `${path}.${randomUUID()}.tmp`
+      try {
+        writeFileSync(temporary, `${JSON.stringify(updated, null, 2)}\n`, { flag: 'wx', mode: 0o600 })
+        if (JSON.stringify(readConfig(path)) !== JSON.stringify(raw)) fail('settings changed on disk. Restart Orbital and try again.')
+        renameSync(temporary, path)
+      } finally { rmSync(temporary, { force: true }) }
+    }
+  }
 }
 
 /** Reads orb.config.json from the app root (or ORB_CONFIG). Missing file means the bundled Megan persona on Hermes. */
 export function loadConfig(root: string, env: NodeJS.ProcessEnv = process.env): OrbConfig {
-  const path = env.ORB_CONFIG ? resolve(root, env.ORB_CONFIG) : join(root, 'orb.config.json')
-  const raw = existsSync(path) ? readJson(path, 'orb.config.json') : {}
+  const raw = readConfig(configPath(root, env))
   const personaPath = text(raw.persona, 'persona', 300, 'personas/megan')
   const user = object(raw.user, 'user')
   if (raw.speakerFilter !== undefined && typeof raw.speakerFilter !== 'boolean') fail('speakerFilter must be true or false')
   return {
     user: { name: text(user.name, 'user.name', 60, 'the user') },
     persona: loadPersona(isAbsolute(personaPath) ? personaPath : join(root, personaPath)),
-    harness: harness(object(raw.harness, 'harness')),
+    ...backendConfig(raw),
     // Off by default: any voice is transcribed. true requires an enrolled voice match.
     speakerFilter: raw.speakerFilter === true
   }

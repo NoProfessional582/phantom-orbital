@@ -101,3 +101,19 @@ test('trayMenuKey stays equal across unrelated snapshot changes and changes when
   expect(a).toBe(b)
   expect(a).not.toBe(c)
 })
+
+test('the backend menu marks the active backend and model and disables switching during a turn', () => {
+  const options = [
+    { type: 'antigravity' as const, models: ['gemini-4-hydrogen'] },
+    { type: 'codex' as const, model: 'gpt-6.2-sol', models: ['gpt-6.2-sol', 'gpt-6.2-astra'] }
+  ]
+  const menu = (overrides: Partial<TrayMenuSnapshot> = {}) => computeTrayMenuItems(baseSnapshot(overrides), { active: 'codex', options })
+    .find(item => item.type === 'backend-menu')
+  expect(menu()).toMatchObject({ label: 'AI backend and model · Codex', enabled: true })
+  expect(menu()?.backends.flatMap(backend => backend.choices.filter(choice => choice.checked))).toEqual([
+    { label: 'gpt-6.2-sol', checked: true, selection: { type: 'codex', model: 'gpt-6.2-sol' } }
+  ])
+  expect(menu({ busy: true })).toMatchObject({ enabled: false })
+  expect(menu({ voice: baseVoice({ state: 'transcribing' }) })).toMatchObject({ enabled: false })
+  expect(menu({ voice: baseVoice({ state: 'armed' }) })).toMatchObject({ enabled: true })
+})

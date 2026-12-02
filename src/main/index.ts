@@ -4,13 +4,14 @@ import { join, resolve } from 'node:path'
 import { dragPosition } from './window-position'
 import { previewState } from './preview-state'
 import { chatHit, validGeometry, type ChatHitGeometry } from './chat-hit'
-import { computeTrayMenuItems, trayMenuKey, type TrayMenuAction, type TrayMenuSnapshot } from './tray-menu'
+import { canChangeBackend, computeTrayMenuItems, trayMenuKey, type TrayMenuAction, type TrayMenuSnapshot } from './tray-menu'
 import { ChatController } from './chat-controller'
 import { HermesClient } from './hermes-client'
 import { hermesSettings } from './hermes-settings'
 import { OpenAiClient } from './openai-client'
 import { AntigravityClient } from './antigravity-client'
-import { loadConfig, personaMessage, personalityPrompt, type OrbConfig } from './orb-config'
+import { CliClient } from './cli-client'
+import { loadConfig, personaMessage, personalityPrompt, prepareBackendChange, type BackendSelection, type OrbConfig } from './orb-config'
 import { SidecarClient } from './sidecar-client'
 import { VoiceController } from './voice-controller'
 import { trustedControl, canApproveHotkey } from './approval-controls'
@@ -41,7 +42,8 @@ let pointerStart = { x: 0, y: 0 }, windowStart = { x: 0, y: 0 }
 let reminders: Reminder[] = []
 let reminderInbox: ReminderInbox | undefined
 let background: BackgroundWatch | undefined
-let antigravity: AntigravityClient | undefined
+type BackendClient = ConstructorParameters<typeof ChatController>[0] & { dispose?: () => void }
+let activeClient: BackendClient | undefined
 const hasOutput = (s: ChatSnapshot) => !!(s.user || s.answer || s.notice || s.approval || voice?.snapshot.notice || reminders.length)
 
 if (uiPreview) app.setPath('userData', join(process.cwd(), '.cache/ui-preview-userdata'))
@@ -83,7 +85,7 @@ function icon() {
   }
   return nativeImage.createFromBitmap(pixels, { width: 16, height: 16 })
 }
-function chatClient(config: OrbConfig): ConstructorParameters<typeof ChatController>[0] {
+function chatClient(config: OrbConfig): BackendClient {
   const harness = config.harness
   if (harness.type === 'openai') {
     let key = ''
@@ -91,20 +93,15 @@ function chatClient(config: OrbConfig): ConstructorParameters<typeof ChatControl
     else if (harness.apiKeyFile) key = readFileSync(harness.apiKeyFile, 'utf8').trim()
     return new OpenAiClient(harness.endpoint, harness.model, key, harness.sendPersonality ? personalityPrompt(config) : '')
   }
-  if (harness.type === 'antigravity') {
+  if (harness.type !== 'hermes') {
     const workspace = harness.workspace
       ? resolve(app.getAppPath(), harness.workspace)
-      : join(app.getPath('userData'), 'antigravity-workspace')
+      : join(app.getPath('userData'), `${harness.type}-workspace`)
     mkdirSync(workspace, { recursive: true })
-    antigravity = new AntigravityClient({
-      command: harness.command,
-      workspace,
-      model: harness.model,
-      effort: harness.effort,
-      mode: harness.mode,
-      system: harness.sendPersonality ? personalityPrompt(config) : ''
-    })
-    return antigravity
+    const system = harness.sendPersonality ? personalityPrompt(config) : ''
+    return harness.type === 'antigravity'
+      ? new AntigravityClient({ ...harness, workspace, system })
+      : new CliClient({ ...harness, workspace, system })
   }
   // Hermes owns the personality (its profile's SOUL.md); Orb only relays.
   const settings = hermesSettings(harness)
@@ -112,7 +109,7 @@ function chatClient(config: OrbConfig): ConstructorParameters<typeof ChatControl
 }
 function create() {
   if (!uiPreview) try { migrateLegacyData(app.getPath('appData'), app.getPath('userData')) } catch { /* best effort; enrollment can be redone */ }
-  let client: ConstructorParameters<typeof ChatController>[0]
+  let client: BackendClient
   try {
     config = loadConfig(app.getAppPath())
     client = mock ? new HermesClient('http://127.0.0.1:18642', 'orb-mock-only', fetch, true) : chatClient(config)
@@ -129,14 +126,7 @@ function create() {
   if (configError) chat.warn(configError)
   chat.onProgress = origin => voice?.progress(origin)
   chat.progressNotice = personaMessage(config, 'stillWorking')
-  if (client instanceof HermesClient) {
-    // Sub-agent results arrive later as a new Hermes turn; show them like a reminder.
-    const hermes = client
-    background = new BackgroundWatch(session => hermes.sessionMessages(session), text => notify({
-      id: randomUUID(), title: personaMessage(config, 'backgroundDone'), message: text.trim().slice(0, 2000), url: ''
-    }), () => chat.snapshot.busy)
-    chat.onCompleted = ({ delegations }) => { if (hermes.lastSession) void background?.completed(hermes.lastSession, delegations) }
-  }
+  activateBackend(client)
   if (!gallery && !uiPreview) {
     voice = new VoiceController(chat, message => sidecar?.send(message), () => {
       if (!voice?.snapshot.enabled || voice.snapshot.muted || ['transcribing', 'speaking', 'error'].includes(voice.snapshot.state)) holding = false
@@ -234,6 +224,43 @@ function create() {
   }
 }
 
+function activateBackend(client: BackendClient) {
+  activeClient?.dispose?.()
+  activeClient = client
+  background?.stop()
+  background = undefined
+  chat.onCompleted = undefined
+  if (client instanceof HermesClient) {
+    // Sub-agent results arrive later as a new Hermes turn; show them like a reminder.
+    const watch = new BackgroundWatch(session => client.sessionMessages(session), text => {
+      if (background === watch) notify({ id: randomUUID(), title: personaMessage(config, 'backgroundDone'), message: text.trim().slice(0, 2000), url: '' })
+    }, () => chat.snapshot.busy)
+    background = watch
+    chat.onCompleted = ({ delegations }) => { if (client.lastSession) void watch.completed(client.lastSession, delegations) }
+  }
+}
+
+function changeBackend(selection: BackendSelection) {
+  const snapshot = { ...chat.snapshot, voice: voice?.snapshot }
+  if (!config || locked || holding || !canChangeBackend(snapshot)) return
+  let client: BackendClient | undefined
+  try {
+    const { save, ...backend } = prepareBackendChange(app.getAppPath(), selection)
+    const updated = { ...config, ...backend }
+    client = chatClient(updated)
+    save()
+    config = updated
+  } catch (error) {
+    client?.dispose?.()
+    const message = error instanceof Error && error.message.startsWith('orb.config') ? error.message : 'Could not change the backend. Check the backend settings and make sure Orbital can write orb.config.json.'
+    void dialog.showMessageBox({ type: 'error', title: 'AI backend and model', message })
+    return
+  }
+  activateBackend(client)
+  voice?.stop(true, true)
+  chat.replaceClient(client)
+}
+
 /** A reminder or background result: a card with a chime, shown even if the orb was hidden. */
 function notify(reminder: Reminder) {
   reminders = [...reminders, reminder].slice(-5)
@@ -306,15 +333,25 @@ function handleTrayAction(action: TrayMenuAction) {
 }
 function refreshTrayMenu(snapshot: TrayMenuSnapshot) {
   if (!tray) return
-  const items = computeTrayMenuItems(snapshot)
+  const backends = config && !mock ? { active: config.harness.type, options: config.backendOptions } : undefined
+  const items = computeTrayMenuItems(snapshot, backends)
   const key = trayMenuKey(items)
   if (key === lastTrayMenuKey) return
   lastTrayMenuKey = key
-  tray.setContextMenu(Menu.buildFromTemplate(items.map(item =>
-    item.type === 'separator'
-      ? { type: 'separator' as const }
-      : { label: item.label, enabled: item.enabled, click: () => handleTrayAction(item.id) }
-  )))
+  tray.setContextMenu(Menu.buildFromTemplate(items.map((item): Electron.MenuItemConstructorOptions => {
+    if (item.type === 'separator') return { type: 'separator' }
+    if (item.type === 'item') return { label: item.label, enabled: item.enabled, click: () => handleTrayAction(item.id) }
+    return {
+      label: item.label, enabled: item.enabled,
+      submenu: item.backends.map(backend => ({
+        label: backend.label,
+        submenu: backend.choices.map(choice => ({
+          label: choice.label.replace(/&/g, '&&'), type: 'checkbox', checked: choice.checked, enabled: !choice.checked,
+          click: () => { lastTrayMenuKey = ''; changeBackend(choice.selection); refreshTrayMenu({ ...chat.snapshot, voice: voice?.snapshot }) }
+        }))
+      }))
+    }
+  })))
 }
 
 function currentHit(x: number, y: number) {
@@ -326,7 +363,7 @@ function toggleInput() {
   chat.toggleInput()
   if (chat.snapshot.inputOpen) { win.show(); win.focus() }
 }
-app.on('will-quit', () => { globalShortcut.unregisterAll(); reminderInbox?.stop(); background?.stop(); antigravity?.dispose() })
+app.on('will-quit', () => { globalShortcut.unregisterAll(); reminderInbox?.stop(); background?.stop(); activeClient?.dispose?.() })
 let quitting = false
 app.on('before-quit', event => {
   if (!quitting && sidecar?.pid) {
