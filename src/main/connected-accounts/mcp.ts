@@ -95,7 +95,8 @@ function createTools(grant: AccountGrant, tools: AccountTools, signal: AbortSign
         annotations: { readOnlyHint: true },
       }, ({ calendar, title, start, end }) => run(async () => {
         const item = calendars.get(calendar)
-        if (!item?.calendar.writable) throw new AccountError('Choose a writable calendar from list_calendars.')
+        // The grant, not the saved account, decides whether this backend may propose events for that account.
+        if (!item?.account.createEvents || !item.calendar.writable) throw new AccountError('Choose a writable calendar from list_calendars.')
         const input: EventInput = { calendarId: item.calendar.id, title, start, end }
         propose({ account: item.account, draft: parseDraft(input) })
         return { status: 'awaiting_desktop_review' }

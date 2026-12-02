@@ -465,7 +465,10 @@ async function startConnectedTurn(selected: OrbConfig, grant: AccountGrant, sign
       async *events(run, signal) {
         for await (const event of client.events(run, signal)) {
           if (event.data.event === 'run.completed' && (!endpoint.ready() || deadline.aborted)) {
-            yield { data: { event: 'run.failed', run_id: run, orb_notice: 'The backend did not connect to the email and calendar tools.' } }
+            const notice = deadline.aborted
+              ? 'The request ran longer than 3 minutes while account access was on, so email and calendar access ended. Try a shorter request.'
+              : 'The backend did not connect to the email and calendar tools.'
+            yield { data: { event: 'run.failed', run_id: run, orb_notice: notice } }
           } else if (endpoint.ready() || !['message.delta', 'message.interim'].includes(String(event.data.event))) yield event
         }
       },

@@ -65,3 +65,20 @@ test('calendars expose references and stage one event for review without perform
     expect(propose).toHaveBeenCalledWith(expect.objectContaining({ account: google, draft: expect.objectContaining({ calendarId: 'private-provider-calendar', title: 'Dinner' }) }))
   } finally { await client.close(); endpoint.close() }
 })
+
+test('propose_event refuses accounts whose grant does not allow event creation', async () => {
+  const propose = vi.fn()
+  // iCloud later gained event creation on the saved account, but this grant predates it.
+  const tools = { ...fixture(), calendars: vi.fn(async () => [{ id: 'private-provider-calendar', name: 'Home', writable: true }]) }
+  const endpoint = await startAccountMcp({ accounts: [google, icloud], mail: false, calendar: true }, tools, new AbortController().signal, propose)
+  const client = new Client({ name: 'fixture', version: '1.0.0' })
+  try {
+    await client.connect(new StreamableHTTPClientTransport(new URL(endpoint.config.url), { requestInit: { headers: { Authorization: `Bearer ${endpoint.config.token}` } } }))
+    const call = (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args })
+    const listed = JSON.parse(((await call('list_calendars', { provider: 'icloud' })).content as { text: string }[])[0].text)
+    const reference = listed.items[0].reference
+    const proposed = await call('propose_event', { calendar: reference, title: 'Dinner', start: '2026-12-08T12:00', end: '2026-12-08T13:00' })
+    expect(proposed).toMatchObject({ isError: true })
+    expect(propose).not.toHaveBeenCalled()
+  } finally { await client.close(); endpoint.close() }
+})
