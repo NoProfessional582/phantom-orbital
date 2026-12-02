@@ -41,6 +41,8 @@
       "model": "gemini-4-hydrogen",
       "effort": "medium",
       "mode": "auto"
-    }
+    },
+    "claude-code": { "type": "claude-code" },
+    "codex": { "type": "codex" }
   }
 }

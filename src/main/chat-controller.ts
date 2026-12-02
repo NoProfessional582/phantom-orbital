@@ -30,6 +30,13 @@ export class ChatController {
   /** A run finished; delegations counts the sub-agents it started (results may arrive later). */
   onCompleted?: (run: { output: string; delegations: number }) => void
   constructor(private client: Pick<HermesClient, 'start' | 'events' | 'stop'> & Partial<Pick<HermesClient, 'status' | 'approval' | 'resetSession' | 'prepareSession'>>, private changed: (snapshot: ChatSnapshot) => void) {}
+  replaceClient(client: ChatController['client']): void {
+    if (this.snapshot.busy || this.snapshot.stopping) throw new Error('A conversation is still active')
+    this.client = client
+    this.quietReset = true
+    this.resetPending = true
+    this.finishReset()
+  }
   /** Warm the Hermes session while the user is still speaking/typing; failures surface on submit. */
   prepare() { if (!this.snapshot.busy) this.client.prepareSession?.().catch(() => {}) }
   private publish(update: Partial<ChatSnapshot>) {

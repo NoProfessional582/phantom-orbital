@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
-import { loadConfig, personalityPrompt } from './orb-config'
+import { loadConfig, personalityPrompt, prepareBackendChange } from './orb-config'
 
 function project(files: Record<string, unknown>) {
   const root = mkdtempSync(join(tmpdir(), 'orb-config-test-'))
@@ -64,6 +64,21 @@ test('Antigravity settings round-trip when configured', () => {
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
+test.each([['claude-code', 'claude'], ['codex', 'codex']])('%s supports defaults and custom CLI settings', (type, command) => {
+  const root = project({ 'personas/megan/persona.json': { name: 'Megan', wakePhrase: 'Hey Megan' } })
+  const parse = (settings: Record<string, unknown>) => {
+    writeFileSync(join(root, 'orb.config.json'), JSON.stringify({ harness: { type, ...settings } }))
+    return loadConfig(root, {}).harness
+  }
+  try {
+    expect(parse({})).toEqual({ type, command, model: undefined, workspace: undefined, sendPersonality: true })
+    const custom = { command: `C:/Program Files/${command}.exe`, model: 'custom-model', workspace: 'work/notes', sendPersonality: false }
+    expect(parse(custom)).toEqual({ type, ...custom })
+    expect(() => parse({ command: `${command}.cmd` })).toThrow(/harness.command/)
+    expect(() => parse({ model: '--flag' })).toThrow(/harness.model/)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
 test.each([
   [{ mode: 'unsafe' }, /harness\.mode/],
   [{ effort: 'extreme' }, /harness\.effort/],
@@ -97,6 +112,59 @@ test('the speaker filter is off unless orb.config.json turns it on', () => {
   expect(config().speakerFilter).toBe(false)
   expect(config(true).speakerFilter).toBe(true)
   expect(() => config('yes')).toThrow('speakerFilter must be true or false')
+})
+
+test('tray choices persist across launches and retain each backend’s settings', () => {
+  const name = 'custom.json'
+  const env = { ORB_CONFIG: name }
+  const root = project({
+    [name]: {
+      persona: join(process.cwd(), 'personas', 'megan'), speakerFilter: true, unknownSetting: 'keep this',
+      harness: { type: 'antigravity', command: 'C:/tools/agy.exe', workspace: 'documents', model: 'gemini-4-hydrogen', effort: 'medium', models: ['custom-gemini'] },
+      backends: { openai: { endpoint: 'http://localhost:11434/v1', model: 'llama3.1', models: ['different-model'] } }
+    }
+  })
+  try {
+    const change = prepareBackendChange(root, { type: 'codex', model: 'gpt-6.2-sol' }, env)
+    expect(loadConfig(root, env).harness.type).toBe('antigravity')
+    expect(change.harness).toMatchObject({ type: 'codex', model: 'gpt-6.2-sol' })
+    change.save()
+    expect(loadConfig(root, env).harness).toMatchObject({ type: 'codex', model: 'gpt-6.2-sol' })
+
+    const openai = prepareBackendChange(root, { type: 'openai', model: 'different-model' }, env)
+    expect(openai.harness).toMatchObject({ endpoint: 'http://localhost:11434/v1', model: 'different-model' })
+    openai.save()
+    expect(loadConfig(root, env).backendOptions.find(option => option.type === 'openai')?.models).toContain('llama3.1')
+    const returnToAntigravity = prepareBackendChange(root, { type: 'antigravity', model: 'gemini-4-hydrogen' }, env)
+    expect(returnToAntigravity.harness).toMatchObject({ command: 'C:/tools/agy.exe', workspace: 'documents', effort: 'medium' })
+    returnToAntigravity.save()
+    prepareBackendChange(root, { type: 'antigravity', model: 'custom-gemini' }, env).save()
+    expect(loadConfig(root, env).harness).toMatchObject({ type: 'antigravity', model: 'custom-gemini', effort: undefined })
+    expect(JSON.parse(readFileSync(join(root, name), 'utf8'))).toMatchObject({ speakerFilter: true, unknownSetting: 'keep this' })
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('tray defaults clear explicit models and absent endpoints stay out of the menu', () => {
+  const root = project({ 'orb.config.json': { persona: join(process.cwd(), 'personas', 'megan'), harness: { type: 'claude-code', model: 'sonnet' } } })
+  try {
+    expect(loadConfig(root, {}).backendOptions.map(item => item.type)).not.toContain('openai')
+    const change = prepareBackendChange(root, { type: 'claude-code' }, {})
+    change.save()
+    expect(loadConfig(root, {}).harness).toMatchObject({ type: 'claude-code', model: undefined })
+    expect(() => prepareBackendChange(root, { type: 'openai', model: 'llama3.1' }, {})).toThrow(/unavailable/)
+    expect(() => prepareBackendChange(root, { type: 'claude-code', model: '--flag' }, {})).toThrow(/unavailable/)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('a tray change preserves intervening file edits', () => {
+  const root = project({ 'orb.config.json': { persona: join(process.cwd(), 'personas', 'megan') } })
+  try {
+    const change = prepareBackendChange(root, { type: 'codex' }, {})
+    const edited = '{"harness":{"type":"hermes"},"speakerFilter":true}'
+    writeFileSync(join(root, 'orb.config.json'), edited)
+    expect(() => change.save()).toThrow(/changed on disk/)
+    expect(readFileSync(join(root, 'orb.config.json'), 'utf8')).toBe(edited)
+  } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
 test('persona messages fill in names and fall back to plain defaults', async () => {

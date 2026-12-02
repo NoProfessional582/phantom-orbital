@@ -2,7 +2,7 @@
 
 <p align="center"><img src="docs/phantom-orbital.gif" width="320" alt="Phantom Orbital cycling through idle, listening, thinking and speaking"></p>
 
-Phantom Orbital Assistant is a small floating orb for Windows 11 that you talk to. It is a thin voice and text front end for an AI agent you already run: [Hermes](https://github.com/NousResearch/hermes-agent), Antigravity, OpenClaw, Ollama, LM Studio or any OpenAI-compatible server.
+Phantom Orbital Assistant is a small floating orb for Windows 11 that you talk to. It is a thin voice and text front end for an AI agent you already run: [Hermes](https://github.com/NousResearch/hermes-agent), Antigravity, Claude Code, Codex, OpenClaw, Ollama, LM Studio or any OpenAI-compatible server.
 
 - Type, hold **Ctrl+Shift+Space** to talk, or say a wake phrase ("Hey Megan").
 - Speech recognition, wake word, speaker check and the spoken reply all run **locally**. Audio never leaves your PC; only the final transcript text goes to your agent.
@@ -69,9 +69,13 @@ In Text mode, Ctrl+Shift+Space opens the text box instead.
 | `harness` | Which AI backend Orbital talks to. |
 | `speakerFilter` | `true` to accept voice input only from your enrolled voice. Default `false`: any voice is transcribed. |
 
-Restart Orbital after editing. If something in the file is invalid, Orbital starts anyway and shows the problem in its caption.
+Restart Orbital after editing the file by hand. If something in the file is invalid, Orbital starts anyway and shows the problem in its caption.
 
 ## Choose your AI harness
+
+Right-click the Windows tray icon and open **AI backend and model**. Choose a backend and a model from its submenu. The checkmark shows the active choice. Orbital starts a fresh conversation immediately and saves the selection in `orb.config.json` (or the file set by `ORB_CONFIG`). Finish or stop the current turn before switching.
+
+Orbital saves the previous backend's settings under `backends`, keyed by backend type. Add a `models` list of extra model IDs to the active `harness` or an inactive backend's settings to put those models in the menu. For an OpenAI-compatible backend, configure its `endpoint` and initial `model` first. Hermes uses the model set by its profile. When you select a different Antigravity model in the menu, Orbital clears the previous model's reasoning effort override.
 
 ### Hermes
 
@@ -106,6 +110,21 @@ Restart Orbital after editing. If something in the file is invalid, Orbital star
 - `workspace` defaults to the dedicated `%APPDATA%/phantom-orbital/antigravity-workspace` folder, created for Orbital. Set it to another path to use a different working folder; relative paths are resolved from the project folder.
 - `sendPersonality` defaults to `true` and appends the persona's `personality.md` to Antigravity's system prompt. See [personality.md](#personalitymd).
 - Approval cards offer **Approve once** or **Deny**. They work like Hermes approvals and can never be accepted by voice. Background tasks are Hermes-only.
+
+### Claude Code and Codex CLI
+
+Select **Claude Code** or **Codex** from the tray menu, or set the `harness` entry by hand and restart Orbital.
+
+| Backend | Harness | Sign-in command |
+|---|---|---|
+| [Claude Code](https://code.claude.com/docs/en/setup) | `"harness": { "type": "claude-code" }` | `claude auth login` |
+| [Codex CLI](https://learn.chatgpt.com/docs/cli) | `"harness": { "type": "codex" }` | `codex login` |
+
+- Install a current version of the native CLI executable and sign in from a terminal. Orbital uses that sign-in. If the executable is outside `PATH`, set `command` to its full path. Use the native `.exe` on Windows.
+- Set `model` to override the CLI's built-in model default. Set `workspace` to a folder the CLI can read. The default is `%APPDATA%/phantom-orbital/<type>-workspace`. A relative path starts at the Orbital project folder.
+- Text and voice use the same conversation. **New conversation**, restarting Orbital, or stopping or failing an active CLI turn starts a fresh session on the next request. The CLIs store their own transcripts on disk.
+- Orbital shows tool activity and reads the final reply aloud after the turn completes. Claude Code runs in restricted mode with `Read`, `Glob`, and `Grep`. Codex runs in its read-only sandbox with user config, custom command rules, apps, and hooks disabled. Both run without approval cards.
+- `sendPersonality` defaults to `true`. Set it to `false` to use the CLI's own instructions alone.
 
 ### OpenClaw, Ollama, LM Studio and other OpenAI-compatible servers
 
@@ -174,6 +193,7 @@ Plain text describing who the assistant is. `{{name}}` and `{{user}}` are filled
   Then review `soul.md` and paste it into `<HERMES_HOME>\profiles\<profile>\SOUL.md`. Back up the old file first; Orbital never edits Hermes files itself.
 - **OpenAI-compatible:** sent automatically when `sendPersonality` is true.
 - **Antigravity:** appended to the system prompt when `sendPersonality` is true (the default); set it to `false` if Antigravity already has its own instructions.
+- **Claude Code and Codex:** sent as additional instructions when `sendPersonality` is true (the default).
 
 ### Make your own persona
 
