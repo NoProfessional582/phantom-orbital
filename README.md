@@ -6,7 +6,8 @@ Phantom Orbital Assistant is a small floating orb for Windows 11 that you talk t
 
 - Type, hold **Ctrl+Shift+Space** to talk, or say a wake phrase ("Hey Megan").
 - Speech recognition, wake word, speaker check and the spoken reply all run **locally**. Audio never leaves your PC; only the final transcript text goes to your agent.
-- After the agent answers aloud, Orbital listens for five seconds so you can follow up without the wake phrase.
+- In wake-phrase mode, after the agent answers aloud, Orbital listens for five seconds so you can follow up without the wake phrase. In push-to-talk mode it never listens until you hold the key.
+- Follow-ups keep the conversation's context on every backend until you choose **New conversation**. After a pause the orb tidies its captions, but the conversation carries on.
 - Optional speaker filter: with `speakerFilter` on, only your enrolled voice is accepted (a convenience filter, not security). It is off by default.
 - The personality, name, wake phrase and voice come from a swappable **persona pack**. The included persona is Megan.
 
@@ -141,7 +142,7 @@ Select **Claude Code** or **Codex** from the tray menu, or set the `harness` ent
 - `endpoint` is the base URL that ends in `/v1`; Orbital calls `<endpoint>/chat/completions` with streaming. Plain `http` is allowed only for this PC (`127.0.0.1` or `localhost`); anything remote must use `https`.
 - The key is optional and read from an environment variable (`apiKeyEnv`) or a file (`apiKeyFile`). Orbital refuses a key written directly into the config.
 - With `sendPersonality: true`, the persona's `personality.md` is sent as the system prompt. Turn it off when the server already has its own persona, as an OpenClaw agent does.
-- Orbital keeps the last 40 messages of the conversation in memory. They are cleared by **New conversation** or after a period of inactivity.
+- Orbital keeps the last 40 messages of the conversation in memory. They are cleared by **New conversation** or restarting Orbital.
 - There are no approval cards on this harness. Whatever tools the server runs, it runs under its own rules.
 
 **OpenClaw:** enable the gateway's OpenAI-compatible chat-completions endpoint (it is off by default), then point `endpoint` at the gateway's `/v1` (the example config uses the default gateway port) and set `apiKeyEnv` to a variable holding your gateway token. Check the OpenClaw documentation for the current setting names and the `model` value that selects your agent.
@@ -158,7 +159,7 @@ Right-click the Phantom Orbital icon in the Windows notification area and choose
 
 Orbital stores credentials using Windows-protected encryption. **Disconnect** removes the local credentials. You can also revoke access in your Google Account or revoke the app-specific password in your Apple Account.
 
-With Antigravity, Claude Code, or Codex selected, click **Accounts** beside the text input or choose **Turn on AI account access…** in the tray. Choose Email, Calendars, or both. Orbital saves the choice for that backend and those accounts across restarts. While access is on, Orbital uses an isolated agent session for each request and can send selected message or calendar details to that AI provider when you ask for them. Click **Accounts** again or choose **Turn off AI account access** in the tray to revoke it. For an event proposal, check the account, calendar, and time in the Orb's review card before choosing **Create event**.
+With Antigravity, Claude Code, or Codex selected, click **Accounts** beside the text input or choose **Turn on AI account access…** in the tray. Choose Email, Calendars, or both. Orbital saves the choice for that backend and those accounts across restarts. While access is on, Orbital uses an isolated agent session for each request and can send selected message or calendar details to that AI provider when you ask for them. Each request includes the last few exchanges of the conversation so follow-ups keep their context, and after you turn access off the regular session is caught up the same way once. Click **Accounts** again or choose **Turn off AI account access** in the tray to revoke it. For an event proposal, check the account, calendar, and time in the Orb's review card before choosing **Create event**.
 
 ## Personas
 

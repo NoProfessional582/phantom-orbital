@@ -124,7 +124,7 @@ test.each(['message.interim', 'tool.started', 'approval.request'] as const)('%s 
   voice.receive({ type: 'speech-done', stream: second[1], played: true })
   expect(sent.filter(e => e.type === 'speech-append').map(e => e.text)).toEqual(['Let me check that.', 'It is sunny.'])
   expect(sent.some(e => e.type === 'cancel')).toBe(false)
-  expect(sent).toContainEqual({ type: 'followup', id: first })
+  expect(sent.some(e => e.type === 'followup')).toBe(false) // push-to-talk waits for the key
   expect(voice.snapshot.notice).toBe('')
 })
 

@@ -236,6 +236,9 @@ describe('AntigravityClient with ChatController', () => {
     expect(chat.snapshot).toMatchObject({ inputOrigin: 'voice', answer: 'Echo: read my calendar' })
     expect(finish).toHaveBeenCalledWith('completed')
     await chat.submit('ordinary request')
+    // The main session missed the account-access turn, so it gets that exchange once.
+    expect(chat.snapshot.answer).toContain('User: read my calendar\nAssistant: Echo: read my calendar')
+    expect(chat.snapshot.answer.endsWith('\nordinary request')).toBe(true)
     const sessions = readLog().filter(entry => entry.method === 'session/new')
     expect(sessions.map(entry => entry.params)).toEqual([
       { cwd: tempDir, mcpServers: [{ type: 'http', name: 'orbital_accounts', url: 'http://127.0.0.1:9876/mcp', headers: [{ name: 'Authorization', value: 'Bearer synthetic' }] }] },

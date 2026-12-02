@@ -28,11 +28,33 @@ function fixture() {
     voice.receive({ type: 'speech-done', stream, played: true })
     return stream
   }
-  return { voice, chat, sent, sessions, voiceTurn, complete, playback }
+  /** Switch to Active (wake word) mode, the only mode with a hands-free follow-up. */
+  function active() {
+    voice.activation(true)
+    const revision = [...sent].reverse().find(m => m.type === 'voice-mode')!.revision
+    voice.receive({ type: 'mode-ready', mode: 'active', revision })
+  }
+  /** Idle tidies the orb's captions; the backend conversation stays. */
+  const tidied = () => chat.snapshot.transcriptDismissed === true
+  return { voice, chat, sent, sessions, voiceTurn, complete, playback, active, tidied }
 }
 
-test('PTT opens direct follow-up only after final credited playback; timeout resets once', async () => {
+test('push-to-talk never listens hands-free after a reply; idle tidies captions but keeps the conversation', async () => {
   const f = fixture()
+  await f.voiceTurn(); await f.complete(); f.playback()
+  expect(f.sent.some(x => x.type === 'followup')).toBe(false)
+  await vi.advanceTimersByTimeAsync(4999)
+  expect(f.tidied()).toBe(false)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(f.tidied()).toBe(true)
+  expect(f.chat.snapshot.notice).toBe('')
+  await f.voiceTurn()
+  expect(f.sessions).toEqual([1, 1])
+})
+
+test('Active mode opens follow-up only after final credited playback; its end keeps the conversation', async () => {
+  const f = fixture()
+  f.active()
   await f.voiceTurn(); await f.complete()
   const id = f.chat.snapshot.speech!.id
   f.voice.receive({ type: 'speech-done', stream: id })
@@ -41,23 +63,24 @@ test('PTT opens direct follow-up only after final credited playback; timeout res
   f.playback()
   expect(f.sent).toContainEqual({ type: 'followup', id })
   f.voice.receive({ type: 'followup-ended', id })
-  expect(f.chat.snapshot.answer).toBe('')
+  expect(f.tidied()).toBe(true)
   expect(f.chat.snapshot.notice).toBe('')
   expect(f.sent).toContainEqual({ type: 'followup-reset', id })
-  expect(f.voice.snapshot.activation).toBe(false)
   f.voice.receive({ type: 'followup-ended', id })
   await f.voiceTurn()
-  expect(f.sessions).toEqual([1, 2])
+  expect(f.sessions).toEqual([1, 1])
 })
 
-test('accepted direct follow-up shares backend context; stale ended cannot reset newer run', async () => {
+test('accepted direct follow-up shares backend context; stale ended cannot tidy newer run', async () => {
   const f = fixture()
+  f.active()
   await f.voiceTurn(); await f.complete(); const id = f.playback()
   await f.voiceTurn(id)
   expect(f.sessions).toEqual([1, 1])
   f.voice.receive({ type: 'followup-ended', id })
   await vi.advanceTimersByTimeAsync(30000)
   expect(f.chat.snapshot.busy).toBe(true)
+  expect(f.tidied()).toBe(false)
   await f.complete(); const next = f.playback()
   expect(next).not.toBe(id)
   expect(f.sent).toContainEqual({ type: 'followup', id: next })
@@ -65,7 +88,9 @@ test('accepted direct follow-up shares backend context; stale ended cannot reset
 
 test.each(['stop', 'mute', 'off', 'disconnect', 'ready', 'error'] as const)('%s rejects late follow-up events and never restores capture', async action => {
   const f = fixture()
+  f.active()
   await f.voiceTurn(); await f.complete(); const id = f.playback()
+  expect(f.sent).toContainEqual({ type: 'followup', id })
   if (action === 'off') f.voice.mode(false)
   else if (action === 'disconnect') f.voice.disconnected()
   else if (action === 'ready' || action === 'error') f.voice.receive({ type: action })
@@ -76,20 +101,31 @@ test.each(['stop', 'mute', 'off', 'disconnect', 'ready', 'error'] as const)('%s 
   expect(f.voice.snapshot.activation).toBe(false)
 })
 
-test('text inactivity starts at successful completion, expires at 60s and starts new context', async () => {
+test('text inactivity starts at successful completion, tidies at 60s and keeps context', async () => {
   const f = fixture()
   void f.chat.submit('typed')
   await vi.advanceTimersByTimeAsync(120000)
   expect(f.chat.snapshot.busy).toBe(true)
   await f.complete()
   await vi.advanceTimersByTimeAsync(59999)
-  expect(f.chat.snapshot.answer).toBe('A complete reply.')
+  expect(f.tidied()).toBe(false)
   await vi.advanceTimersByTimeAsync(1)
-  expect(f.chat.snapshot.answer).toBe('')
+  expect(f.tidied()).toBe(true)
   void f.chat.submit('next typed')
   await vi.advanceTimersByTimeAsync(0)
-  expect(f.sessions).toEqual([1, 2])
+  expect(f.tidied()).toBe(false)
+  expect(f.sessions).toEqual([1, 1])
   expect(f.sent.some(x => x.type === 'speech-begin' || x.type === 'followup')).toBe(false)
+})
+
+test('only New conversation starts a fresh backend session, however long the pause', async () => {
+  const f = fixture()
+  void f.chat.submit('typed'); await vi.advanceTimersByTimeAsync(0); await f.complete()
+  await vi.advanceTimersByTimeAsync(10 * 60_000)
+  void f.chat.submit('follow-up'); await vi.advanceTimersByTimeAsync(0); await f.complete()
+  await f.chat.newConversation()
+  void f.chat.submit('fresh'); await vi.advanceTimersByTimeAsync(0)
+  expect(f.sessions).toEqual([1, 1, 2])
 })
 
 test('active text draft owns conversation, pauses expiry and clearing draft restarts full 60s', async () => {
@@ -98,41 +134,44 @@ test('active text draft owns conversation, pauses expiry and clearing draft rest
   await vi.advanceTimersByTimeAsync(59000)
   f.voice.textActivity(true)
   await vi.advanceTimersByTimeAsync(120000)
-  expect(f.chat.snapshot.answer).toBe('A complete reply.')
+  expect(f.tidied()).toBe(false)
   f.voice.textActivity(false)
   await vi.advanceTimersByTimeAsync(59999)
-  expect(f.chat.snapshot.answer).not.toBe('')
+  expect(f.tidied()).toBe(false)
   await vi.advanceTimersByTimeAsync(1)
-  expect(f.chat.snapshot.answer).toBe('')
+  expect(f.tidied()).toBe(true)
 })
 
 test('typing takes follow-up ownership without erasing draft or accepting stale capture', async () => {
   const f = fixture()
+  f.active()
   await f.voiceTurn(); await f.complete(); const id = f.playback()
   f.voice.textActivity(true)
   f.voice.receive({ type: 'followup-ended', id })
   await f.voiceTurn(id)
   await vi.advanceTimersByTimeAsync(120000)
   expect(f.sessions).toEqual([1])
-  expect(f.chat.snapshot.answer).not.toBe('')
+  expect(f.tidied()).toBe(false)
   f.voice.textActivity(false)
   await vi.advanceTimersByTimeAsync(60000)
-  expect(f.chat.snapshot.answer).toBe('')
+  expect(f.tidied()).toBe(true)
 })
 
-test('PTT ownership pauses old text timer; new voice reply gets five second direct window', async () => {
+test('PTT ownership pauses old text timer; a new voice reply keeps context without hands-free listening', async () => {
   const f = fixture()
   void f.chat.submit('typed'); await vi.advanceTimersByTimeAsync(0); await f.complete()
   await vi.advanceTimersByTimeAsync(59000)
   f.voice.hold(true)
   await vi.advanceTimersByTimeAsync(60000)
-  expect(f.chat.snapshot.answer).not.toBe('')
-  await f.voiceTurn(); await f.complete(); const id = f.playback()
+  expect(f.tidied()).toBe(false)
+  await f.voiceTurn(); await f.complete(); f.playback()
   expect(f.sessions).toEqual([1, 1])
-  expect(f.sent).toContainEqual({ type: 'followup', id })
+  expect(f.sent.some(x => x.type === 'followup')).toBe(false)
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(f.tidied()).toBe(true)
 })
 
-test.each(['mute', 'off', 'error'] as const)('voice %s uses conservative silent five-second expiry, never unmute capture', async action => {
+test.each(['mute', 'off', 'error'] as const)('voice %s uses a silent five-second tidy, never unmute capture', async action => {
   const f = fixture()
   await f.voiceTurn()
   if (action === 'off') f.voice.mode(false)
@@ -141,9 +180,9 @@ test.each(['mute', 'off', 'error'] as const)('voice %s uses conservative silent 
   await f.complete()
   if (action === 'mute') f.voice.mute()
   await vi.advanceTimersByTimeAsync(4999)
-  expect(f.chat.snapshot.answer).not.toBe('')
+  expect(f.tidied()).toBe(false)
   await vi.advanceTimersByTimeAsync(1)
-  expect(f.chat.snapshot.answer).toBe('')
+  expect(f.tidied()).toBe(true)
   expect(f.sent.some(x => x.type === 'followup')).toBe(false)
 })
 
@@ -157,22 +196,24 @@ test('new conversation and newer run invalidate old text deadline', async () => 
   expect(f.chat.snapshot.busy).toBe(true)
   await f.complete()
   await vi.advanceTimersByTimeAsync(59999)
-  expect(f.chat.snapshot.answer).not.toBe('')
+  expect(f.tidied()).toBe(false)
   expect(f.sessions).toEqual([1, 2])
 })
 
 test('native hotkey listening takes ownership before a queued old follow-up expiry', async () => {
   const f = fixture()
+  f.active()
   await f.voiceTurn(); await f.complete(); const id = f.playback()
   f.voice.receive({ type: 'state', state: 'listening' })
   f.voice.receive({ type: 'followup-ended', id })
-  expect(f.chat.snapshot.answer).not.toBe('')
+  expect(f.tidied()).toBe(false)
   f.voice.receive({ type: 'state', state: 'idle', followup: id })
   expect(f.voice.snapshot.state).toBe('listening')
 })
 
 test('unexpected ready during generation disarms speech and future capture', async () => {
   const f = fixture()
+  f.active()
   await f.voiceTurn()
   f.voice.receive({ type: 'ready' })
   await f.complete()
@@ -181,9 +222,9 @@ test('unexpected ready during generation disarms speech and future capture', asy
   expect(f.voice.snapshot.enabled).toBe(false)
 })
 
-test('empty silent reply never authorizes capture and expires conservatively', async () => {
+test('empty silent reply never authorizes capture and tidies conservatively', async () => {
   const f = fixture()
-  f.voice.activation(true)
+  f.active()
   await f.voiceTurn()
   const speech = { ...f.chat.snapshot.speech!, text: '', phase: 'complete' as const }
   f.chat.snapshot = { ...f.chat.snapshot, speech, busy: false }
@@ -192,11 +233,12 @@ test('empty silent reply never authorizes capture and expires conservatively', a
   expect(f.sent.some(x => x.type === 'followup')).toBe(false)
   expect(f.voice.snapshot.activation).toBe(false)
   await vi.advanceTimersByTimeAsync(5000)
-  expect(f.chat.snapshot.speech).toBeUndefined()
+  expect(f.tidied()).toBe(true)
 })
 
-test.each(['capturing', 'verifying'] as const)('PTT can take direct %s ownership but stale follow-up cannot submit', async state => {
+test.each(['capturing', 'verifying'] as const)('push-to-talk can take over an Active follow-up while %s; stale follow-up cannot submit', async state => {
   const f = fixture()
+  f.active()
   await f.voiceTurn(); await f.complete(); const id = f.playback()
   f.voice.receive({ type: 'state', state, followup: id })
   expect(f.voice.snapshot.followupActive).toBe(true)
@@ -209,7 +251,7 @@ test.each(['capturing', 'verifying'] as const)('PTT can take direct %s ownership
 
 test('credited but zero-sample synthesis never reopens direct or wake listening', async () => {
   const f = fixture()
-  f.voice.activation(true)
+  f.active()
   await f.voiceTurn(); await f.complete()
   const stream = f.chat.snapshot.speech!.id
   f.voice.receive({ type: 'speech-ack', stream, seq: 0 })

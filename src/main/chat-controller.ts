@@ -9,11 +9,27 @@ export interface ConnectedTurn {
   cancel: () => void
   finish: (status: string) => void
 }
+/** One completed exchange of the current conversation. */
+export interface ConversationTurn { user: string; answer: string }
+const MAX_CONTEXT_TURNS = 6
+const MAX_CONTEXT_TEXT = 2000
+
+/** Prefix a request with earlier turns for a backend session that did not see them. */
+export function withConversation(history: readonly ConversationTurn[], text: string): string {
+  if (!history.length) return text
+  const clip = (value: string) => value.length > MAX_CONTEXT_TEXT ? `${value.slice(0, MAX_CONTEXT_TEXT)}…` : value
+  const turns = history.slice(-MAX_CONTEXT_TURNS).map(turn => `User: ${clip(turn.user)}\nAssistant: ${clip(turn.answer)}`)
+  return `Earlier in this conversation, for context:\n\n${turns.join('\n\n')}\n\nThe user's new message, which may follow up on the above:\n${text}`
+}
 
 export class ChatController {
   snapshot: ChatSnapshot = { state: 'idle', user: '', answer: '', notice: '', busy: false, stopping: false, inputOpen: false }
   private run?: string
   private connectedTurn?: ConnectedTurn
+  /** Recent exchanges, so a fresh account-access session (or the main session afterwards) keeps the thread. */
+  private history: ConversationTurn[] = []
+  /** The main backend session missed turns that ran in isolated account-access sessions. */
+  private mainSessionBehind = false
   private approval?: { id: string; request: string; run: string; spent: boolean }
   private settledApprovals = new Set<string>()
   private approvalTimer?: ReturnType<typeof setTimeout>
@@ -74,6 +90,8 @@ export class ChatController {
   private finishReset() {
     if (!this.resetPending || this.snapshot.busy) return
     this.resetPending = false
+    this.history = []
+    this.mainSessionBehind = false
     this.client.resetSession?.()
     this.publish({ transcriptDismissed: false, state: 'idle', speech: undefined, approval: undefined, user: '', answer: '', notice: this.quietReset ? '' : 'New conversation.' })
   }
@@ -121,6 +139,11 @@ export class ChatController {
     const connected = this.connectedTurn
     this.connectedTurn = undefined
     connected?.finish(status)
+    if (status === 'completed') {
+      const answer = typeof output === 'string' ? output : this.snapshot.answer
+      this.history = [...this.history, { user: this.snapshot.user, answer }].slice(-MAX_CONTEXT_TURNS)
+      if (connected) this.mainSessionBehind = true
+    }
     this.clearApproval()
     this.run = undefined
     this.publish({ speech: { id: this.speechId, text: typeof output === 'string' ? output : this.speechText, phase: status === 'completed' ? 'complete' : 'failed' }, approval: undefined, busy: false, stopping: false, state: ['completed', 'cancelled'].includes(status) ? 'idle' : 'offline',
@@ -176,7 +199,10 @@ export class ChatController {
         if (this.snapshot.stopping) { this.finish('cancelled'); return }
       }
       const client = this.runClient
-      this.run = await client.start(text.trim())
+      // Account-access sessions start fresh every request; the main session may have missed those turns.
+      const catchUp = connectedRequest || this.mainSessionBehind
+      this.run = await client.start(catchUp ? withConversation(this.history, text.trim()) : text.trim())
+      if (!connectedRequest) this.mainSessionBehind = false
       // Start the confirmation stream while Stop/readback are in flight. A
       // slow status request must not prevent terminal SSE confirmation.
       if (this.snapshot.stopping) void this.stop()

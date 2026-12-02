@@ -56,6 +56,12 @@ export class VoiceController {
     this.origin = 'text'
     this.scheduleExpiry()
   }
+  private tidy() {
+    this.origin = undefined
+    this.snapshot.notice = ''
+    this.speechNotice = ''
+    this.chat.dismiss()
+  }
   private clearExpiry() {
     clearTimeout(this.expiry)
     this.expiry = undefined
@@ -64,6 +70,7 @@ export class VoiceController {
   private idleForExpiry() {
     return !this.chat.snapshot.busy && !this.chat.snapshot.approval && !this.stream && !this.followup && !this.draft && !this.snapshot.enrolling && !['listening', 'followup', 'capturing', 'verifying', 'transcribing'].includes(this.snapshot.state)
   }
+  /** After an idle pause, tidy the orb's captions. The backend conversation is kept for follow-ups. */
   private scheduleExpiry() {
     this.clearExpiry()
     const speech = this.chat.snapshot.speech
@@ -72,10 +79,7 @@ export class VoiceController {
     this.expiry = setTimeout(() => {
       if (generation !== this.expiryGeneration || id !== this.chat.snapshot.speech?.id || !this.idleForExpiry()) return
       this.clearExpiry()
-      this.origin = undefined
-      this.snapshot.notice = ''
-      this.speechNotice = ''
-      void this.chat.newConversation(true)
+      this.tidy()
     }, this.origin === 'voice' ? 5000 : 60000)
     this.expiry.unref?.()
   }
@@ -263,10 +267,7 @@ export class VoiceController {
       this.followup = undefined
       this.expectingTranscript = false
       this.clearExpiry()
-      this.origin = undefined
-      this.snapshot.notice = ''
-      this.speechNotice = ''
-      void this.chat.newConversation(true)
+      this.tidy()
       this.send({ type: 'followup-reset', id })
       this.changed(); return
     }
@@ -296,7 +297,8 @@ export class VoiceController {
       this.snapshot.speechActive = false
       this.snapshot.state = this.snapshot.muted ? 'muted' : 'idle'
       if (!played) { this.stop(); return }
-      if (played && !this.chat.snapshot.busy && this.snapshot.enabled && !this.snapshot.muted && this.snapshot.ready && !this.draft) {
+      // Hands-free follow-up belongs to Active (wake word) mode; push-to-talk always waits for the key.
+      if (played && this.snapshot.activation && !this.chat.snapshot.busy && this.snapshot.enabled && !this.snapshot.muted && this.snapshot.ready && !this.draft) {
         this.followup = id
         this.send({ type: 'followup', id })
       }

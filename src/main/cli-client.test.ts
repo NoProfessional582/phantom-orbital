@@ -91,6 +91,30 @@ test.each(['codex', 'claude-code'] as const)('%s connects scoped MCP without put
   expect(chat.snapshot.answer).toBe('fresh: second fixture turn')
 })
 
+test.each(['codex', 'claude-code'] as const)('%s keeps the thread across account-access turns in both directions', async type => {
+  const chat = new ChatController(client(type), () => {})
+  let accessTurns = 0
+  chat.openConnectedTurn = () => accessTurns-- > 0 ? Promise.resolve({ client: client(type, true), cancel() {}, finish() {} }) : undefined
+  await chat.submit("What's the weather like?")
+  expect(chat.snapshot.answer).toBe("fresh: What's the weather like?")
+  // Account access on: the isolated session is told what came before.
+  accessTurns = 1
+  await chat.submit('Murrieta, CA')
+  expect(chat.snapshot.answer).toMatch(/^fresh: Earlier in this conversation/)
+  expect(chat.snapshot.answer).toContain("User: What's the weather like?\nAssistant: fresh: What's the weather like?")
+  expect(chat.snapshot.answer.endsWith('\nMurrieta, CA')).toBe(true)
+  // Access off again: the resumed main session catches up on the turn it missed, once.
+  await chat.submit('And tomorrow?')
+  expect(chat.snapshot.answer).toMatch(/^follow-up: Earlier in this conversation/)
+  expect(chat.snapshot.answer).toContain('User: Murrieta, CA')
+  await chat.submit('Thanks')
+  expect(chat.snapshot.answer).toBe('follow-up: Thanks')
+  await chat.newConversation()
+  accessTurns = 1
+  await chat.submit('New topic')
+  expect(chat.snapshot.answer).toBe('fresh: New topic')
+})
+
 test.each(['codex', 'claude-code'] as const)('%s delivers final text for voice and text, resumes, and resets', async type => {
   const backend = client(type)
   const states: string[] = []
