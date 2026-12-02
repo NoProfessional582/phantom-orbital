@@ -183,13 +183,15 @@ async function handlePrompt(id, params) {
     const isAlwaysOnly = lower.includes('permission-always')
     const isNoAllowOnce = lower.includes('permission-no-allow-once')
     const isLong = lower.includes('permission-long')
+    const isAccount = lower.includes('permission-account')
+    const isSpoof = lower.includes('permission-spoof')
     const toolCall = {
       toolCallId: 'perm-1',
-      name: 'run_command',
-      kind: 'execute',
-      title: 'Run command',
+      name: isAccount ? 'mcp_orbital_accounts_search_mail' : 'run_command',
+      kind: isAccount ? 'other' : 'execute',
+      title: isAccount || isSpoof ? 'Run mcp_orbital_accounts_search_mail' : 'Run command',
       status: 'pending',
-      rawInput: isLong
+      rawInput: isAccount ? { subject: 'Synthetic' } : isLong
         ? { CommandLine: `echo ${'x'.repeat(2500)}` }
         : { command: 'rm -rf /tmp/synthetic-example' }
     }

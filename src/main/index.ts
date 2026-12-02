@@ -16,14 +16,15 @@ import { SidecarClient } from './sidecar-client'
 import { VoiceController } from './voice-controller'
 import { trustedControl, canApproveHotkey } from './approval-controls'
 import type { ChatSnapshot } from '../shared/chat'
+import type { CalendarEventReview } from '../shared/connected-accounts'
 import { validVoiceMode } from '../shared/voice'
 import { ReminderInbox, type Reminder } from './reminders'
 import { migrateLegacyData } from './legacy-data'
 import { BackgroundWatch } from './background-tasks'
 import { randomUUID } from 'node:crypto'
 import { ConnectedAccountsWindow } from './connected-accounts/window'
-import { ACCOUNTS_INSTRUCTIONS, startAccountMcp, type AccountGrant, type AccountMcpConfig, type EventProposal } from './connected-accounts/mcp'
-import { AccountError } from './connected-accounts/model'
+import { ACCOUNTS_INSTRUCTIONS, startAccountMcp, type AccountMcpConfig, type EventProposal } from './connected-accounts/mcp'
+import { ACCOUNT_BACKENDS, AccountError, type AccountBackend, type AccountGrant } from './connected-accounts/model'
 
 const WIDTH = 320, HEIGHT = 400
 const gallery = process.argv.includes('--gallery')
@@ -38,11 +39,13 @@ let approvalShortcut = false
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
 let connectedAccounts: ConnectedAccountsWindow | undefined
-let accountAccess: { config: OrbConfig; grant: AccountGrant; expiry: ReturnType<typeof setTimeout> } | undefined
+let orbEventReview: CalendarEventReview | undefined
+let accountAccess: AccountGrant | undefined
+let accessRead: Promise<void> | undefined
+let accessRevision = 0
+const locallyRevoked = new Set<AccountBackend>()
 let accountTurn: AbortController | undefined
 let accountConsent: AbortController | undefined
-const ACCOUNT_NOTICE = 'Account access is ready for your next typed or spoken request.'
-const CONNECTED_HARNESSES = { antigravity: 'Antigravity', 'claude-code': 'Claude Code', codex: 'Codex' }
 let lastTrayMenuKey = ''
 let locked = false, ignore = true, moving = false, holding = false
 let chromeVisible = false, chromeHoverCandidate = false, lastCursor = { x: -1, y: -1 }
@@ -53,7 +56,8 @@ let reminderInbox: ReminderInbox | undefined
 let background: BackgroundWatch | undefined
 type BackendClient = ConstructorParameters<typeof ChatController>[0] & { dispose?: () => void }
 let activeClient: BackendClient | undefined
-const hasOutput = (s: ChatSnapshot) => !!(s.user || s.answer || s.notice || s.approval || voice?.snapshot.notice || reminders.length)
+const chatPanels = (s: ChatSnapshot) => ({ input: s.inputOpen, approval: !!(s.approval || orbEventReview),
+  captions: !!(s.user || s.answer || s.notice || voice?.snapshot.notice || reminders.length) })
 
 if (uiPreview) app.setPath('userData', join(process.cwd(), '.cache/ui-preview-userdata'))
 if (!app.requestSingleInstanceLock()) app.quit()
@@ -94,7 +98,7 @@ function icon() {
   }
   return nativeImage.createFromBitmap(pixels, { width: 16, height: 16 })
 }
-function chatClient(config: OrbConfig, accounts?: AccountMcpConfig): BackendClient {
+function chatClient(config: OrbConfig, accounts?: AccountMcpConfig, accountPermissionSignal?: AbortSignal): BackendClient {
   const harness = config.harness
   if (harness.type === 'openai') {
     let key = ''
@@ -111,7 +115,7 @@ function chatClient(config: OrbConfig, accounts?: AccountMcpConfig): BackendClie
     const localNow = accounts ? new Intl.DateTimeFormat(undefined, { dateStyle: 'full', timeStyle: 'long' }).format(new Date()) : ''
     const system = accounts ? [ACCOUNTS_INSTRUCTIONS, `The user's local time is ${localNow} (${Intl.DateTimeFormat().resolvedOptions().timeZone}).`, personality].filter(Boolean).join('\n\n') : personality
     return harness.type === 'antigravity'
-      ? new AntigravityClient({ ...harness, workspace, system, ...(accounts ? { accounts, mode: 'default' as const } : {}) })
+      ? new AntigravityClient({ ...harness, workspace, system, ...(accounts ? { accounts, accountPermissionSignal, mode: 'default' as const } : {}) })
       : new CliClient({ ...harness, workspace, system, ...(accounts ? { accounts } : {}) })
   }
   // Hermes owns the personality (its profile's SOUL.md); Orb only relays.
@@ -137,15 +141,19 @@ function create() {
   if (configError) chat.warn(configError)
   chat.onProgress = origin => voice?.progress(origin)
   chat.openConnectedTurn = signal => {
-    const authorized = accountAccess
     accountTurn?.abort()
     accountTurn = undefined
-    if (!authorized) return
-    clearAccountAccess()
-    return startConnectedTurn(authorized, signal)
+    if (!config || locked || !accountAccess && !accessRead) return
+    const selected = config
+    const revision = accessRevision
+    return (accessRead ?? Promise.resolve()).then(() => {
+      if (locked || selected !== config || revision !== accessRevision || !accountAccess) return
+      return startConnectedTurn(selected, accountAccess, signal)
+    })
   }
   chat.progressNotice = personaMessage(config, 'stillWorking')
   activateBackend(client)
+  restoreAccountAccess()
   if (!gallery && !uiPreview) {
     voice = new VoiceController(chat, message => sidecar?.send(message), () => {
       if (!voice?.snapshot.enabled || voice.snapshot.muted || ['transcribing', 'speaking', 'error'].includes(voice.snapshot.state)) holding = false
@@ -175,7 +183,7 @@ function create() {
       if (!win || !win.isVisible() || moving || holding) return
       const [wx, wy] = win.getPosition()
       const point = screen.getCursorScreenPoint()
-      const candidate = chatHit(point, {x:wx,y:wy}, chat.snapshot.inputOpen, hasOutput(chat.snapshot), true, hitGeometry)
+      const candidate = chatHit(point, { x: wx, y: wy }, chatPanels(chat.snapshot), true, hitGeometry)
       const moved = point.x !== lastCursor.x || point.y !== lastCursor.y
       if (candidate && ((!chromeHoverCandidate) || (!chromeVisible && moved))) { chromeVisible = true; win.webContents.send('orb:reveal') }
       chromeHoverCandidate = candidate
@@ -208,9 +216,9 @@ function create() {
   win.on('moved', savePosition)
   win.on('show', () => { reminderInbox?.touch(); win?.webContents.send('orb:visible', !locked) })
   win.on('hide', () => { reminderInbox?.touch(); win?.webContents.send('orb:visible', false) })
-  win.on('closed', () => { win = null; reminderInbox?.touch() })
-  powerMonitor.on('lock-screen', () => { locked = true; const connected = !!accountTurn; clearAccountAccess(true); connectedAccounts?.close(); reminderInbox?.touch(); voice?.mode(false); if (connected || chat.snapshot.approval) void chat.stop(); win?.webContents.send('orb:visible', false) })
-  powerMonitor.on('unlock-screen', () => { locked = false; reminderInbox?.touch(); win?.webContents.send('orb:visible', win?.isVisible() ?? false) })
+  win.on('closed', () => { win = null; accountTurn?.abort(); reminderInbox?.touch() })
+  powerMonitor.on('lock-screen', () => { locked = true; const connected = !!accountTurn; cancelAccountActivity(); connectedAccounts?.close(); reminderInbox?.touch(); voice?.mode(false); if (connected || chat.snapshot.approval) void chat.stop(); publishChat(); win?.webContents.send('orb:visible', false) })
+  powerMonitor.on('unlock-screen', () => { locked = false; reminderInbox?.touch(); publishChat(); win?.webContents.send('orb:visible', win?.isVisible() ?? false) })
   if (!gallery && !uiPreview) {
     tray = new Tray(icon())
     tray.setToolTip('Phantom Orbital Assistant')
@@ -262,7 +270,7 @@ function activateBackend(client: BackendClient) {
 function changeBackend(selection: BackendSelection) {
   const snapshot = { ...chat.snapshot, voice: voice?.snapshot }
   if (!config || locked || holding || !canChangeBackend(snapshot)) return
-  clearAccountAccess(true)
+  cancelAccountActivity()
   let client: BackendClient | undefined
   try {
     const { save, ...backend } = prepareBackendChange(app.getAppPath(), selection)
@@ -277,6 +285,7 @@ function changeBackend(selection: BackendSelection) {
     return
   }
   activateBackend(client)
+  restoreAccountAccess()
   voice?.stop(true, true)
   chat.replaceClient(client)
 }
@@ -294,7 +303,7 @@ function publishChat(snapshot: ChatSnapshot = chat.snapshot) {
   const card = snapshot.approval
   sidecar?.send({ type: 'approval-hotkey', enabled: approvalShortcut, card: card && canApproveHotkey(card, win.isVisible(), win.isFocused(), locked, card.id) ? card.id : null })
   const notice = snapshot.notice || voice?.snapshot.notice || ''
-  const expanded = snapshot.inputOpen || !!(snapshot.user || snapshot.answer || notice || snapshot.approval || reminders.length)
+  const expanded = snapshot.inputOpen || !!(snapshot.user || snapshot.answer || notice || snapshot.approval || orbEventReview || reminders.length)
   const height = expanded ? 520 : HEIGHT
   if (win.getSize()[1] !== height) {
     win.setMinimumSize(WIDTH, HEIGHT)
@@ -303,13 +312,16 @@ function publishChat(snapshot: ChatSnapshot = chat.snapshot) {
     const display = screen.getDisplayMatching(win.getBounds()), [x, y] = win.getPosition()
     win.setPosition(x, Math.max(display.workArea.y, Math.min(y, display.workArea.y + display.workArea.height - height)))
   }
-  const payload: ChatSnapshot = { ...snapshot, notice, reminders, assistant: { name: config?.persona.name ?? 'Megan', wakePhrase: config?.persona.wakePhrase ?? 'Hey Megan', user: config?.user.name ?? 'You' }, voice: voice?.snapshot, approvalShortcutAvailable: approvalShortcut && !!voice?.snapshot.ready, synthetic: mock, syntheticAudio: mock && process.argv.includes('--voice-smoke') }
+  const payload: ChatSnapshot = { ...snapshot, notice, reminders, eventReview: orbEventReview, assistant: { name: config?.persona.name ?? 'Megan', wakePhrase: config?.persona.wakePhrase ?? 'Hey Megan', user: config?.user.name ?? 'You' }, voice: voice?.snapshot, approvalShortcutAvailable: approvalShortcut && !!voice?.snapshot.ready, synthetic: mock, syntheticAudio: mock && process.argv.includes('--voice-smoke') }
+  if (!mock && config && accountBackend(config)) {
+    payload.accountRequest = { active: !!accountAccess, enabled: !locked && !accountConsent && !accessRead && (!!accountAccess || !holding && canChangeBackend(payload)) }
+  }
   refreshTrayMenu(payload)
   win.webContents.send('orb:chat', payload)
 }
 
-function stopRun() { holding = false; clearAccountAccess(true); voice?.stop(); void chat.stop() }
-function newConversation() { holding = false; clearAccountAccess(true); voice?.stop(); void chat.newConversation() }
+function stopRun() { holding = false; cancelAccountActivity(); voice?.stop(); void chat.stop() }
+function newConversation() { holding = false; cancelAccountActivity(); voice?.stop(); void chat.newConversation() }
 function recoverRun() { holding = false; voice?.mode(false); void chat.recover() }
 function restartVoice() {
   if (!voice || voice.snapshot.ready) return
@@ -344,32 +356,65 @@ async function confirmEnrollVoice() {
 
 function accountsWindow() {
   connectedAccounts ??= new ConnectedAccountsWindow(app.getPath('userData'), () => locked, () => {
-    clearAccountAccess(true)
-    if (chat.snapshot.notice === ACCOUNT_NOTICE) chat.warn('Account access ended because the connection changed.')
+    const running = !!accountTurn && chat.snapshot.busy
+    cancelAccountActivity()
+    restoreAccountAccess()
+    if (running) void chat.stop()
   })
   return connectedAccounts
 }
 
-function clearAccountAccess(cancelTurn = false) {
-  if (accountAccess) clearTimeout(accountAccess.expiry)
-  accountAccess = undefined
-  if (cancelTurn) { accountConsent?.abort(); accountTurn?.abort() }
+function cancelAccountActivity() {
+  accountConsent?.abort()
+  accountTurn?.abort()
 }
 
-function accountBackend(current: OrbConfig) {
+function accountBackend(current: OrbConfig): AccountBackend | undefined {
   const type = current.harness.type
-  return type === 'antigravity' || type === 'claude-code' || type === 'codex' ? CONNECTED_HARNESSES[type] : undefined
+  return type === 'antigravity' || type === 'claude-code' || type === 'codex' ? type : undefined
+}
+
+function restoreAccountAccess() {
+  const revision = ++accessRevision
+  accountAccess = undefined
+  accessRead = undefined
+  const backend = config && accountBackend(config)
+  if (mock || !backend || locallyRevoked.has(backend)) return
+  accessRead = accountsWindow().savedAccess(backend).then(saved => {
+    if (revision === accessRevision) accountAccess = saved
+  }).catch(() => {
+    if (revision === accessRevision) chat.warn('Orbital could not restore saved AI account access. Open Email & Calendar to check your connected accounts.')
+  }).finally(() => {
+    if (revision !== accessRevision) return
+    accessRead = undefined
+    publishChat()
+  })
 }
 
 async function authorizeAccountAccess() {
-  if (locked || mock || !config || accountConsent || holding || !canChangeBackend({ ...chat.snapshot, voice: voice?.snapshot })) return
-  if (accountAccess) { clearAccountAccess(); chat.warn('Account access cancelled.'); return }
+  if (locked || mock || !config || accountConsent || accessRead) return
   const selected = config
   const backend = accountBackend(selected)
   if (!backend) return
+  const label = ACCOUNT_BACKENDS[backend]
+  const turnOff = !!accountAccess || locallyRevoked.has(backend)
+  if (!turnOff && (holding || !canChangeBackend({ ...chat.snapshot, voice: voice?.snapshot }))) return
   const control = new AbortController()
   accountConsent = control
   try {
+    if (turnOff) {
+      ++accessRevision
+      accountAccess = undefined
+      locallyRevoked.add(backend)
+      const running = !!accountTurn && chat.snapshot.busy
+      accountTurn?.abort()
+      if (running) void chat.stop()
+      publishChat()
+      await accountsWindow().setAccess(backend)
+      locallyRevoked.delete(backend)
+      if (!running) chat.warn(`AI account access is off for ${label}.`)
+      return
+    }
     const accounts = await accountsWindow().availableAccounts()
     if (control.signal.aborted || locked) return
     const choices = [
@@ -379,39 +424,40 @@ async function authorizeAccountAccess() {
     ]
     if (choices.length === 1) { accountsWindow().show(); return }
     if (choices.length === 3) choices.push({ label: 'Email and calendars', mail: true, calendar: true })
-    const options: Electron.MessageBoxOptions = { type: 'question', title: 'Use connected accounts', message: `Share account results with ${backend} for one request?`,
-      detail: `Your next typed or spoken request can send selected message or calendar details from ${accounts.map(account => account.email).join(' and ')} to ${backend}. The provider may retain those details under your account's data settings. Access expires in two minutes. Event creation requires a separate confirmation.`,
+    const options: Electron.MessageBoxOptions = { type: 'question', title: 'AI account access', message: `Allow ${label} to use your connected accounts?`,
+      detail: `Orbital can share selected results from ${accounts.map(account => account.email).join(' and ')} with ${label} when you ask about email or calendars. Your choice stays on after restart until you turn it off. The provider may retain shared results under your account’s data settings. Creating an event requires a separate confirmation.`,
       buttons: choices.map(choice => choice.label), defaultId: 0, cancelId: 0, noLink: true, signal: control.signal }
     const { response } = win?.isVisible() ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options)
     if (response === 0 || !choices[response] || control.signal.aborted || locked || selected !== config || !canChangeBackend({ ...chat.snapshot, voice: voice?.snapshot })) return
     const { mail, calendar } = choices[response]
-    const expiry = setTimeout(() => {
-      clearAccountAccess()
-      chat.warn('Account access expired. Use the tray menu to enable it for another request.')
-    }, 120_000)
-    expiry.unref?.()
-    accountAccess = { config: selected, grant: { accounts, mail, calendar }, expiry }
-    win?.show()
-    chat.warn(ACCOUNT_NOTICE)
-    win?.webContents.send('orb:reveal')
+    const access = await accountsWindow().setAccess(backend, { accounts, mail, calendar })
+    locallyRevoked.delete(backend)
+    if (config && accountBackend(config) === backend) {
+      if (control.signal.aborted) restoreAccountAccess()
+      else {
+        accountAccess = access
+        if (access) { win?.show(); chat.warn(`AI account access is on for ${label}.`); win?.webContents.send('orb:reveal') }
+      }
+    }
   } catch {
-    if (!control.signal.aborted) chat.warn('Open Email & Calendar to check your connected accounts.')
-  } finally { accountConsent = undefined }
+    if (locallyRevoked.has(backend)) chat.warn('AI account access is off for this session. Orbital could not save the change. Try again before restarting.')
+    else if (!control.signal.aborted) chat.warn('Orbital could not save AI account access. Open Email & Calendar to check your connected accounts.')
+  } finally { accountConsent = undefined; publishChat() }
 }
 
-async function startConnectedTurn(authorized: NonNullable<typeof accountAccess>, signal: AbortSignal): Promise<ConnectedTurn> {
-  if (locked || authorized.config !== config) throw new AccountError('Account access expired.')
+async function startConnectedTurn(selected: OrbConfig, grant: AccountGrant, signal: AbortSignal): Promise<ConnectedTurn> {
+  if (locked || selected !== config || grant !== accountAccess) throw new AccountError('AI account access is off.')
   const control = new AbortController()
   accountTurn = control
   const deadline = AbortSignal.timeout(180_000)
   const lifetime = AbortSignal.any([signal, control.signal, deadline])
   let proposal: EventProposal | undefined
-  const endpoint = await startAccountMcp(authorized.grant, accountsWindow().agentTools(), lifetime, value => {
+  const endpoint = await startAccountMcp(grant, accountsWindow().agentTools(), lifetime, value => {
     if (proposal) throw new AccountError('One event can be reviewed per request.')
     proposal = value
   }).catch(error => { if (accountTurn === control) accountTurn = undefined; throw error })
   let client: BackendClient
-  try { client = chatClient(authorized.config, endpoint.config) }
+  try { lifetime.throwIfAborted(); client = chatClient(selected, endpoint.config, lifetime) }
   catch (error) { endpoint.close(); if (accountTurn === control) accountTurn = undefined; throw error }
   return {
     client: {
@@ -433,8 +479,11 @@ async function startConnectedTurn(authorized: NonNullable<typeof accountAccess>,
         setImmediate(() => {
           const review = AbortSignal.any([control.signal, AbortSignal.timeout(120_000)])
           if (review.aborted || locked) { if (accountTurn === control) accountTurn = undefined; return }
-          win?.show()
-          void accountsWindow().reviewProposal(event, review, win ?? undefined).then(created => {
+          void accountsWindow().reviewProposal(event, review, card => {
+            if (card && !orbEventReview) { win?.show(); win?.focus() }
+            orbEventReview = card
+            publishChat()
+          }).then(created => {
             if (!review.aborted) chat.warn(created ? 'Event created.' : 'Event cancelled.')
           }).catch(error => {
             if (!review.aborted) chat.warn(error instanceof AccountError ? error.message : 'Orbital could not confirm that the event was created. Check the target calendar.')
@@ -460,7 +509,7 @@ function handleTrayAction(action: TrayMenuAction) {
 function refreshTrayMenu(snapshot: TrayMenuSnapshot) {
   if (!tray) return
   const backends = config && !mock ? { active: config.harness.type, options: config.backendOptions } : undefined
-  const items = computeTrayMenuItems(snapshot, backends, !!accountAccess)
+  const items = computeTrayMenuItems(snapshot, backends, !!accountAccess, locked || !!accountConsent || !!accessRead)
   const key = trayMenuKey(items)
   if (key === lastTrayMenuKey) return
   lastTrayMenuKey = key
@@ -481,15 +530,14 @@ function refreshTrayMenu(snapshot: TrayMenuSnapshot) {
 }
 
 function currentHit(x: number, y: number) {
-  const s = chat.snapshot
-  return chatHit(screen.getCursorScreenPoint(), { x, y }, s.inputOpen, hasOutput(s), chromeVisible, hitGeometry)
+  return chatHit(screen.getCursorScreenPoint(), { x, y }, chatPanels(chat.snapshot), chromeVisible, hitGeometry)
 }
 function toggleInput() {
   if (gallery || locked || !win) return
   chat.toggleInput()
   if (chat.snapshot.inputOpen) { win.show(); win.focus() }
 }
-app.on('will-quit', () => { clearAccountAccess(true); globalShortcut.unregisterAll(); reminderInbox?.stop(); background?.stop(); activeClient?.dispose?.(); connectedAccounts?.close() })
+app.on('will-quit', () => { cancelAccountActivity(); globalShortcut.unregisterAll(); reminderInbox?.stop(); background?.stop(); activeClient?.dispose?.(); connectedAccounts?.close() })
 let quitting = false
 app.on('before-quit', event => {
   if (!quitting && sidecar?.pid) {
@@ -499,11 +547,12 @@ app.on('before-quit', event => {
   }
 })
 // Only the trusted top-level orb renderer gets this text/run bridge.
-for (const channel of ['submit', 'text-activity', 'stop', 'toggle-input', 'dismiss', 'voice-mode', 'voice-activation', 'mute', 'ptt', 'voice-preview', 'approval', 'new-conversation', 'reminder-dismiss'] as const) {
+for (const channel of ['submit', 'use-accounts', 'text-activity', 'stop', 'toggle-input', 'dismiss', 'voice-mode', 'voice-activation', 'mute', 'ptt', 'voice-preview', 'approval', 'event-approval', 'new-conversation', 'reminder-dismiss'] as const) {
   ipcMain.on(`orb:${channel}`, (event, ...args: unknown[]) => {
     if (gallery || !trustedControl(event, win?.webContents, locked)) return
     if (channel === 'reminder-dismiss' && args.length === 1 && typeof args[0] === 'string') { reminders = reminders.filter(r => r.id !== args[0]); publishChat(); return }
     if (channel === 'approval' && args.length === 1) { void chat.respondApproval(args[0]); return }
+    if (channel === 'event-approval' && args.length === 2 && win?.isVisible()) { connectedAccounts?.respondToEvent('orb', args[0], args[1]); return }
     if (channel === 'voice-mode' && args.length === 1 && validVoiceMode(args[0])) { voice?.setMode(args[0]); return }
     if (channel === 'text-activity' && args.length === 1 && typeof args[0] === 'boolean') { holding = false; voice?.textActivity(args[0]); return }
     if (channel === 'submit' && args.length === 1) { holding = false; voice?.textActivity(false); void chat.submit(args[0]) }
@@ -516,6 +565,7 @@ for (const channel of ['submit', 'text-activity', 'stop', 'toggle-input', 'dismi
       if (channel === 'stop') stopRun()
       if (channel === 'new-conversation') newConversation()
       if (channel === 'toggle-input') toggleInput()
+      if (channel === 'use-accounts' && chat.snapshot.inputOpen) void authorizeAccountAccess()
       if (channel === 'dismiss') chat.dismiss()
       if (channel === 'voice-mode') voice?.cycleMode()
       if (channel === 'mute') voice?.mute()

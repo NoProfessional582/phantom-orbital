@@ -1,0 +1,28 @@
+.event-review[hidden] { display: none; }
+.event-review {
+  display: grid;
+  flex: none;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid #66e8dc77;
+  border-radius: 13px;
+  background: #102a32;
+  color: #e6ffff;
+  font-size: 12px;
+}
+.event-review h2 { margin: 0; color: #a6f5e9; font-size: 13px; }
+.event-review-title { display: block; font-size: 14px; overflow-wrap: anywhere; }
+.event-review-content { max-height: 140px; overflow: auto; padding-inline-end: 4px; scrollbar-width: thin; }
+.event-review dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 10px; margin: 7px 0 0; }
+.event-review dt { color: #a6cbc8; }
+.event-review dd { margin: 0; overflow-wrap: anywhere; }
+.event-review-actions { display: flex; justify-content: flex-end; gap: 7px; }
+.event-review-actions button { padding: 5px 9px; border: 1px solid #66e8dc77; border-radius: 7px; background: #183841; color: #e6ffff; cursor: pointer; }
+.event-review-actions button[data-action='create-event'] { background: #a0eee0; color: #102a32; font-weight: 600; }
+.event-review-actions button:disabled { opacity: .6; cursor: default; }
+.event-review-actions button:focus-visible { outline: 2px solid #e6ffff; outline-offset: 2px; }
+.event-review-dialog { width: min(420px, calc(100% - 32px)); max-height: calc(100% - 32px); padding: 0; border: 0; border-radius: 13px; background: transparent; }
+.event-review-dialog::backdrop { background: #0a1519b0; }
+.event-review-dialog .event-review { padding: 18px; font-size: 14px; }
+.event-review-dialog .event-review h2, .event-review-dialog .event-review-title { font-size: 16px; }
+.event-review-dialog .event-review-content { max-height: min(280px, 46vh); }

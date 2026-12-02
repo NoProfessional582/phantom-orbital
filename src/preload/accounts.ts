@@ -9,6 +9,12 @@ const api: ConnectedAccountsApi = {
   calendars: provider => ipcRenderer.invoke('accounts:calendars', provider),
   events: (provider, calendar) => ipcRenderer.invoke('accounts:events', provider, calendar),
   createEvent: (provider, event) => ipcRenderer.invoke('accounts:createEvent', provider, event),
+  eventDecision: (id, choice) => ipcRenderer.send('accounts:event-decision', id, choice),
+  onEventReview: callback => {
+    const listener = (_event: Electron.IpcRendererEvent, review: Parameters<typeof callback>[0]) => callback(review)
+    ipcRenderer.on('accounts:event-review', listener)
+    return () => ipcRenderer.removeListener('accounts:event-review', listener)
+  },
   searchMail: (provider, subject) => ipcRenderer.invoke('accounts:searchMail', provider, subject),
   readMail: (provider, id) => ipcRenderer.invoke('accounts:readMail', provider, id),
   openSetup: provider => ipcRenderer.invoke('accounts:openSetup', provider),

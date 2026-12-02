@@ -5,7 +5,9 @@ export interface ChatSnapshot {
   synthetic?: boolean
   syntheticAudio?: boolean
   approval?: { id: string; action: string; pending: boolean }
+  eventReview?: import('./connected-accounts').CalendarEventReview
   approvalShortcutAvailable?: boolean
+  accountRequest?: { active: boolean; enabled: boolean }
   assistant?: { name: string; wakePhrase: string; user: string }
   reminders?: { id: string; title: string; message: string; url: string }[]
   voice?: import('./voice').VoiceSnapshot

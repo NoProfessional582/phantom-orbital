@@ -2,6 +2,28 @@ import type { AccountSummary, EventInput } from '../../shared/connected-accounts
 
 export class AccountError extends Error {}
 
+export const ACCOUNT_BACKENDS = { antigravity: 'Antigravity', 'claude-code': 'Claude Code', codex: 'Codex' } as const
+export type AccountBackend = keyof typeof ACCOUNT_BACKENDS
+
+export interface AccountGrant {
+  accounts: AccountSummary[]
+  mail: boolean
+  calendar: boolean
+}
+
+export function accessibleAccounts(grant: AccountGrant | undefined, current: AccountSummary[]): AccountGrant | undefined {
+  if (!grant || !Array.isArray(grant.accounts)) return
+  const accounts = current.flatMap(account => {
+    const approved = grant.accounts.find(candidate => candidate?.provider === account.provider && candidate.email === account.email)
+    if (!approved) return []
+    const mail = grant.mail === true && approved.mail === true && account.mail
+    const calendar = grant.calendar === true && approved.calendar === true && account.calendar
+    return mail || calendar ? [{ provider: account.provider, email: account.email, mail, calendar,
+      createEvents: calendar && approved.createEvents === true && account.createEvents }] : []
+  })
+  if (accounts.length) return { accounts, mail: accounts.some(account => account.mail), calendar: accounts.some(account => account.calendar) }
+}
+
 export interface GoogleClient {
   id: string
   secret: string

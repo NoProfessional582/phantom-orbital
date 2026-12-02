@@ -1,24 +1,29 @@
 import { createOrb } from './orb'
 import { STATES, snapshotVisual, type OrbState } from './state'
 import { orbHit } from '../main/window-hit'
+import type { ChatHitGeometry } from '../main/chat-hit'
 import type { ChatSnapshot } from '../shared/chat'
 import { voiceModeDescription, voiceModeLabel } from '../shared/voice'
 import { ActivityVisibility, shouldRevealForSnapshot } from './activity-policy'
 import { stackTop } from './chat-layout'
 import { nearTranscriptBottom, TranscriptHistory } from './transcript'
 import { isRoutineVoiceNotice } from './voice-notice'
+import { createEventReview } from './event-review'
+import type { CalendarEventChoice } from '../shared/connected-accounts'
 
 declare global { interface Window { orb?: {
   hit(inside: boolean): void
   chrome(visible: boolean): void
-  geometry(value: {controls:{x:number;y:number;width:number;height:number};captions:{x:number;y:number;width:number;height:number};input:{x:number;y:number;width:number;height:number}}): void
+  geometry(value: ChatHitGeometry): void
   onReveal(callback: () => void): void
   drag(action: 'start' | 'move' | 'end', x?: number, y?: number): void
   hide(): void
   submit(text: string): void
+  accounts(): void
   textActivity(hasDraft: boolean): void
   stop(): void
   approval(id: string, choice: 'once' | 'deny'): void
+  eventApproval(id: string, choice: CalendarEventChoice): void
   newConversation(): void
   toggleInput(): void
   dismiss(): void
@@ -105,8 +110,16 @@ function renderReminders(items: NonNullable<ChatSnapshot['reminders']>) {
 const transcriptList = document.createElement('div'); transcriptList.className = 'transcript-list'; transcriptScroll.append(transcriptList)
 const transcriptNotice = document.createElement('div'); transcriptNotice.className = 'transcript-notice'; transcriptScroll.append(transcriptNotice)
 window.addEventListener('resize',()=>reportGeometry())
-function reportGeometry(){chatStack.style.top=`${stackTop(controls.getBoundingClientRect())}px`;const rect=(el:HTMLElement)=>{const r=el.getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height}};window.orb?.geometry({controls:rect(controls),captions:captions.hidden?{x:0,y:0,width:0,height:0}:rect(captions),input:inputForm.hidden?{x:0,y:0,width:0,height:0}:rect(inputForm)})}
+function reportGeometry() {
+  const toolbar = controls.getBoundingClientRect()
+  chatStack.style.top = `${stackTop(toolbar)}px`
+  const rect = ({ x, y, width, height }: DOMRect) => ({ x, y, width, height })
+  const reviewBounds = eventReview.element.hidden ? approvalCard : eventReview.element
+  window.orb?.geometry({ controls: rect(toolbar), captions: rect(captions.getBoundingClientRect()),
+    approval: rect(reviewBounds.getBoundingClientRect()), input: rect(inputForm.getBoundingClientRect()) })
+}
 const approvalCard = document.createElement('section'); approvalCard.className = 'approval-card'; approvalCard.hidden = true; approvalCard.setAttribute('role', 'dialog'); approvalCard.setAttribute('aria-label', 'Tool approval'); chatStack.append(approvalCard)
+approvalCard.tabIndex = -1
 const approvalTitle = document.createElement('strong'); approvalTitle.textContent = 'Permission required'
 const approvalAction = document.createElement('div'); approvalAction.className = 'approval-action'
 const approvalHelp = document.createElement('div'); approvalHelp.className = 'approval-help'
@@ -119,6 +132,11 @@ for (const [button, choice] of [[approveButton, 'once'], [denyButton, 'deny']] a
   window.orb?.approval(currentCard.id, choice)
 })
 approvalButtons.append(approveButton, denyButton); approvalCard.append(approvalTitle, approvalAction, approvalHelp, approvalButtons)
+const eventReview = createEventReview((id, choice) => window.orb?.eventApproval(id, choice))
+eventReview.element.setAttribute('role', 'dialog')
+eventReview.element.setAttribute('aria-labelledby', eventReview.headingId)
+eventReview.element.addEventListener('keydown', event => { if (event.isTrusted && event.key === 'Escape') eventReview.choose('cancel') })
+chatStack.append(eventReview.element)
 captions.setAttribute('role', 'status'); captions.setAttribute('aria-live', 'polite')
 function renderTranscript(notice: string, forceBottom = false) {
   const follow = forceBottom || nearTranscriptBottom(transcriptScroll.scrollHeight, transcriptScroll.scrollTop, transcriptScroll.clientHeight)
@@ -152,7 +170,10 @@ const input = document.createElement('input'); input.type = 'text'; input.maxLen
 function labelInput() { input.placeholder = `Ask ${assistant.name}…`; input.setAttribute('aria-label', `Message ${assistant.name}`) }
 labelInput()
 const send = document.createElement('button'); send.type = 'submit'; send.textContent = 'Send'
-inputForm.append(input, send); chatStack.append(inputForm)
+const accountButton = document.createElement('button'); accountButton.type = 'button'; accountButton.textContent = 'Accounts'; accountButton.hidden = true
+accountButton.dataset.action = 'use-accounts'
+accountButton.addEventListener('click', event => { if (event.isTrusted) window.orb?.accounts() })
+inputForm.append(accountButton, input, send); chatStack.append(inputForm)
 inputForm.addEventListener('submit', event => { event.preventDefault(); if (!input.value.trim() || input.disabled) return; window.orb?.submit(input.value); input.value = '' })
 input.addEventListener('input', () => { reveal(); window.orb?.textActivity(input.value.length > 0) })
 input.addEventListener('focus', () => { if (input.value) reveal() })
@@ -165,11 +186,13 @@ window.orb?.onChat(snapshot => {
   const transcriptUpdate = snapshot.transcriptDismissed ? { added: false, reset: false } : transcript.apply(snapshot)
   const reminders = snapshot.reminders ?? []
   renderReminders(reminders)
-  activity.setPinned(shouldRevealForSnapshot(snapshot) || reminders.length > 0)
+  activity.setPinned(shouldRevealForSnapshot(snapshot) || !!snapshot.eventReview || reminders.length > 0)
   root.dataset.synthetic = String(snapshot.synthetic === true)
   root.dataset.syntheticAudio = String(snapshot.syntheticAudio === true)
+  const approvalOpened = !!snapshot.approval && currentCard?.id !== snapshot.approval.id
   currentCard = snapshot.approval
-  approvalCard.hidden = !currentCard
+  const eventReviewOpened = eventReview.update(snapshot.eventReview)
+  approvalCard.hidden = !currentCard || !!snapshot.eventReview
   approvalAction.textContent = currentCard?.action ?? ''
   approvalHelp.textContent = currentCard?.pending ? 'Decision sent; awaiting backend confirmation.' : snapshot.approvalShortcutAvailable ? 'Click once or Ctrl+Alt+Y while this card is focused.' : 'Use the buttons; approval hotkey is unavailable.'
   approveButton.disabled = denyButton.disabled = !!currentCard?.pending || snapshot.stopping
@@ -192,14 +215,24 @@ window.orb?.onChat(snapshot => {
   holdButton.disabled = !voice?.ready || !voice.enabled || voice.muted || (!voice.registered && !voice.enrolling && voice.speakerFilter !== false) || snapshot.busy || !!voice.speechActive || (!voice.followupActive && !['idle', 'listening', 'armed'].includes(voice.state))
   const notice = isRoutineVoiceNotice(snapshot.notice) ? '' : snapshot.notice
   const visible = reminders.length > 0 || !snapshot.transcriptDismissed && (transcript.turns.length > 0 || !!notice && notice !== 'New conversation.')
-  captions.classList.toggle('active', visible); captions.hidden = !visible || !!currentCard
+  const reviewing = !!(currentCard || snapshot.eventReview)
+  captions.classList.toggle('active', visible); captions.hidden = !visible || reviewing
   renderTranscript(snapshot.transcriptDismissed ? '' : notice, transcriptUpdate.added || transcriptUpdate.reset)
-  const opening = inputForm.hidden && snapshot.inputOpen
-  inputForm.hidden = !snapshot.inputOpen
+  const showInput = snapshot.inputOpen && !reviewing
+  const opening = inputForm.hidden && showInput
+  const accountsJustEnabled = !!snapshot.accountRequest?.active && accountButton.getAttribute('aria-pressed') === 'false' && !accountButton.hidden
+  accountButton.hidden = !snapshot.accountRequest
+  accountButton.disabled = !snapshot.accountRequest?.enabled
+  accountButton.setAttribute('aria-pressed', String(!!snapshot.accountRequest?.active))
+  accountButton.textContent = snapshot.accountRequest?.active ? 'Accounts on' : 'Accounts'
+  accountButton.title = snapshot.accountRequest?.active ? 'Turn off AI account access' : 'Turn on AI account access'
+  inputForm.hidden = !showInput
   const stackChanged = previousStackShape !== `${captions.hidden}:${approvalCard.hidden}:${inputForm.hidden}`
-  root.classList.toggle('has-output', visible || !!currentCard)
+  root.classList.toggle('has-output', visible || reviewing)
   input.disabled = snapshot.busy; send.disabled = snapshot.busy
-  if (opening) { reveal(); input.focus() }
+  if (eventReviewOpened) { reveal(); eventReview.element.focus({ preventScroll: true }) }
+  else if (approvalOpened && !snapshot.eventReview) { reveal(); approvalCard.focus({ preventScroll: true }) }
+  else if (opening || accountsJustEnabled && showInput) { reveal(); input.focus() }
   requestAnimationFrame(()=>{reportGeometry();if(stackChanged&&previousInputTop&&!inputForm.hidden){const next=inputForm.getBoundingClientRect().top,delta=previousInputTop-next;if(delta){const duration=matchMedia('(prefers-reduced-motion: reduce)').matches?1:220;inputForm.animate([{transform:`translateY(${delta}px)`},{transform:'translateY(0)'}],{duration,easing:'ease-out'});const until=performance.now()+duration+20;const track=()=>{reportGeometry();if(performance.now()<until)requestAnimationFrame(track)};track()}}})
 })
 let dragging = false, hit = false

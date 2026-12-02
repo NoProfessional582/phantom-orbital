@@ -1,10 +1,24 @@
 import type { AccountProvider, AccountSummary, ConnectedAccountsApi, ConnectedCalendar, ConnectedEvent, MailSummary } from '../shared/connected-accounts'
+import { createEventReview } from './event-review'
 
 declare global {
   interface Window { connectedAccounts: ConnectedAccountsApi }
 }
 
 const api = window.connectedAccounts
+const eventReview = createEventReview((id, choice) => api.eventDecision(id, choice))
+const eventDialog = document.createElement('dialog')
+eventDialog.className = 'event-review-dialog'
+eventDialog.setAttribute('aria-labelledby', eventReview.headingId)
+eventDialog.append(eventReview.element)
+document.body.append(eventDialog)
+eventDialog.addEventListener('cancel', event => { event.preventDefault(); if (event.isTrusted) eventReview.choose('cancel') })
+api.onEventReview(review => {
+  const opened = eventReview.update(review)
+  if (review && !eventDialog.open) eventDialog.showModal()
+  if (opened) eventReview.element.focus({ preventScroll: true })
+  if (!review && eventDialog.open) eventDialog.close()
+})
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const input = (id: string) => element<HTMLInputElement>(id)
 const text = (id: string, value: string) => { element(id).textContent = value }
@@ -205,7 +219,7 @@ calendarList.onchange = () => {
   loadEvents()
 }
 
-submit('event-form', () => { void run('Review the event in the confirmation window…', async () => {
+submit('event-form', () => { void run('Preparing event review…', async () => {
   const created = await api.createEvent(provider, { calendarId: calendarList.value, title: input('event-title').value,
     start: input('event-start').value, end: input('event-end').value })
   if (!created) { status('Event cancelled.'); return }

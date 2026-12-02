@@ -17,6 +17,7 @@ export interface AntigravityClientOptions {
   system?: string
   cancelGraceMs?: number
   accounts?: AccountMcpConfig
+  accountPermissionSignal?: AbortSignal
 }
 
 interface ManagedProcess {
@@ -168,6 +169,7 @@ export class AntigravityClient {
   private readonly system?: string
   private readonly cancelGraceMs: number
   private readonly accounts?: AccountMcpConfig
+  private readonly accountPermissionSignal?: AbortSignal
 
   private proc?: ManagedProcess
   private pendingProc?: Promise<ManagedProcess>
@@ -186,6 +188,7 @@ export class AntigravityClient {
   constructor(options: AntigravityClientOptions) {
     this.command = options.command
     this.accounts = options.accounts
+    this.accountPermissionSignal = options.accountPermissionSignal
     this.args = options.args ? [...options.args] : options.accounts
       ? ['acp', '--process-per-session', '--sandbox', '--disable-telemetry', '--include-default-customizations=false']
       : ['acp']
@@ -598,7 +601,7 @@ export class AntigravityClient {
     const run = this.activeRun
     const p = params && typeof params === 'object' ? (params as Record<string, unknown>) : undefined
     const sessionId = typeof p?.sessionId === 'string' ? p.sessionId : ''
-    if (this.proc !== proc || !run || run.done || run.stopRequested || !sessionId || sessionId !== run.sessionId) {
+    if (this.proc !== proc || !run || run.done || run.stopRequested || this.accountPermissionSignal?.aborted || !sessionId || sessionId !== run.sessionId) {
       return { outcome: { outcome: 'cancelled' } }
     }
 
@@ -611,6 +614,10 @@ export class AntigravityClient {
     }
 
     const toolCall = p?.toolCall && typeof p.toolCall === 'object' ? (p.toolCall as Record<string, unknown>) : undefined
+    // Persistent consent covers only the exact account tools registered for this session.
+    if (this.accountPermissionSignal && this.accounts?.tools.some(tool => toolCall?.name === `mcp_${ACCOUNTS_SERVER}_${tool}`)) {
+      return { outcome: { outcome: 'selected', optionId: allowOnce.optionId } }
+    }
     const toolCallId = nonEmptyString(toolCall?.toolCallId) || 'permission'
     const requestId = `${toolCallId}:${++this.permissionSeq}`
     const command = describePermissionAction(toolCall)

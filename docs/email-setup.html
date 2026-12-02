@@ -81,35 +81,46 @@
 
     <section id="gmail" aria-labelledby="gmail-heading">
       <h2 id="gmail-heading">Connect Gmail</h2>
-      <h3>In Google Cloud</h3>
+      <p>Use the Google account whose inbox you want to read throughout this section. If you already have an External app in a Google Cloud project, use the <a href="#gmail-testing">existing test project instructions</a> below.</p>
+
+      <h3>1. Create the Desktop OAuth client</h3>
       <ol>
-        <li>Open the <a href="https://console.cloud.google.com/auth/overview/personal" target="_blank" rel="noopener noreferrer">Google Auth Platform Personal mode setup</a>. Sign into the exact Google account whose Gmail you want Orbital to read. Check the account avatar if you have several Google accounts in this browser.</li>
-        <li>Select an existing <strong>Personal mode</strong> project or create a new one from that page. Google can create the project when you continue. Under <strong>Application type</strong>, choose <strong>Desktop app</strong>.</li>
-        <li>Review the terms, check the agreement box if you agree, and click <strong>Continue</strong>. Keep the default client options for this direct Gmail API setup.</li>
-        <li>In the OAuth client creation dialog, click <strong>Download JSON</strong> immediately and save the file somewhere private outside the project checkout. Keep it available for reconnecting or changing permissions.</li>
-        <li>Open the <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com" target="_blank" rel="noopener noreferrer">Gmail API</a> page. Select the same Cloud project in the project picker, then click <strong>Enable</strong>. If the page shows <strong>Manage</strong>, the API is already enabled.</li>
-        <li>If you want calendars, enable the <a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com" target="_blank" rel="noopener noreferrer">Google Calendar API</a> in that same project.</li>
+        <li>Open <a href="https://console.cloud.google.com/auth/overview/personal" target="_blank" rel="noopener noreferrer">Google Auth Platform Personal mode</a>. Check the avatar at the upper right and switch to the Gmail account you want to connect, if needed.</li>
+        <li>If the page has a <strong>Personal mode project</strong> list, choose the project you want to use or choose <strong>Create a new project</strong>. If this is your first Personal mode project, Google can create one when you continue.</li>
+        <li>Under <strong>Application type</strong>, select <strong>Desktop app</strong>. Leave <strong>Use this client for an AI-powered agent</strong> clear if shown. This setup uses the Gmail API directly. Review the terms and select <strong>Continue</strong> if you agree.</li>
+        <li>In the <strong>OAuth client created</strong> dialog, click <strong>Download JSON</strong> before closing it. Save the file somewhere private outside the Orbital checkout. You’ll select that file in Orbital and use it again if you reconnect.</li>
+        <li>Note the project name or ID in the Google Cloud toolbar after setup. A new project may be named <code>personal-mode-app</code>. Use this project in the next step.</li>
       </ol>
-      <p class="note">Personal mode is for one account. Only the Google account that creates the Personal mode application can authorize that client.</p>
-      <details>
+
+      <h3 id="gmail-api">2. Enable the Gmail API in that project</h3>
+      <ol>
+        <li>Open the <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com" target="_blank" rel="noopener noreferrer">Gmail API page</a>. Click the project selector in the Google Cloud toolbar and select the project from step 1. Check the selected project before enabling the API.</li>
+        <li>On the <strong>Gmail API</strong> page, click <strong>Enable</strong>. If you see <strong>Manage</strong>, the API is already enabled. If the link takes you to the library instead, search for <strong>Gmail API</strong> and open that result.</li>
+        <li>For calendars too, open the <a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com" target="_blank" rel="noopener noreferrer">Google Calendar API page</a> and enable it in the same project.</li>
+      </ol>
+
+      <details id="gmail-testing">
         <summary>Use an existing Google Cloud test project</summary>
+        <p>Use these steps in place of steps 1 and 2, then continue to <a href="#gmail-orbital">step 3 in Orbital</a>.</p>
         <ol>
-          <li>In Google Cloud, select the project you want to use and enable the Gmail API. Enable the Calendar API if you want calendar access.</li>
+          <li>In Google Cloud, select the project you want to use. <a href="#gmail-api">Enable the Gmail API</a> in that project. Enable the Calendar API if you want calendar access.</li>
           <li>Open <a href="https://console.cloud.google.com/auth/branding" target="_blank" rel="noopener noreferrer">Google Auth Platform → Branding</a>. If prompted, click <strong>Get started</strong>. Enter an app name such as <strong>Phantom Orbital</strong>, a support email, and a contact email. Choose <strong>External</strong> for a personal Gmail address, review the policy, and finish creating the application.</li>
           <li>Open <a href="https://console.cloud.google.com/auth/audience" target="_blank" rel="noopener noreferrer">Audience</a>. For an <strong>External</strong> application in <strong>Testing</strong>, use <strong>Test users → Add users</strong> to add the exact Gmail address you will use. For a managed Workspace account, follow your organization’s app access rules.</li>
-          <li>Open <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener noreferrer">Clients</a>, choose <strong>Create client</strong>, select <strong>Desktop app</strong>, name it, and click <strong>Create</strong>. Download the JSON from the resulting dialog.</li>
+          <li>Open <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener noreferrer">Clients</a>, choose <strong>Create client</strong>, select <strong>Desktop app</strong>, name it, and click <strong>Create</strong>. Click <strong>Download JSON</strong> before closing the creation dialog.</li>
         </ol>
         <p>Gmail access authorized by a Google test user expires after seven days. Use <strong>Change access</strong> in Orbital to reconnect. To switch from an External or Internal setup to Personal mode, create a separate Cloud project.</p>
       </details>
-      <h3>In Phantom Orbital</h3>
+
+      <h3 id="gmail-orbital">3. Import the JSON and grant Gmail access</h3>
       <ol>
-        <li>Open <strong>Email &amp; Calendar…</strong> and select <strong>Google</strong>. If it already shows a connected account, select <strong>Change access</strong>.</li>
-        <li>In <strong>Desktop OAuth client JSON</strong>, choose the JSON file you just downloaded. Select <strong>Read email</strong>. Select <strong>Read calendars</strong> if you enabled the Calendar API and want to test it.</li>
-        <li>Click <strong>Connect account</strong> or <strong>Reconnect account</strong>. Keep the Orbital window open. It opens Google sign-in in your browser.</li>
-        <li>Choose the same Gmail account used for setup. Review the requested permissions, select Gmail read access when Google offers individual permission checkboxes, and select <strong>Continue</strong> or <strong>Allow</strong> to complete consent. For calendars, grant the calendar permissions you selected in Orbital.</li>
-        <li>When the browser tells you to return to Phantom Orbital, switch back to the app. Check that the <strong>Google</strong> tab shows your email address and that the connected account lists <strong>Email</strong>.</li>
+        <li>Right-click the Orbital icon near the Windows clock and choose <strong>Email &amp; Calendar… → Google</strong>. If the tab already shows a connected account, select <strong>Change access</strong>.</li>
+        <li>Under <strong>Desktop OAuth client JSON</strong>, open the file picker and choose the file from <strong>Download JSON</strong>. For Gmail only, check <strong>Read email</strong> and clear <strong>Read calendars</strong>.</li>
+        <li>Click <strong>Connect account</strong> or <strong>Reconnect account</strong>. Leave the settings window open while the browser displays Google’s account chooser.</li>
+        <li>In the browser, choose the same Gmail address you used in Google Cloud. Review the permissions. If Google shows individual checkboxes, select the permission to read Gmail. Finish with <strong>Continue</strong> or <strong>Allow</strong>, as displayed.</li>
+        <li>When the browser says <strong>Sign-in received. Return to Phantom Orbital to finish.</strong>, switch back to the settings window. Wait for <strong>Account connected.</strong> and check that the account lists <strong>Email</strong>.</li>
+        <li>Under <strong>Inbox</strong>, leave <strong>Subject</strong> blank and click <strong>Search</strong>. Open a result to confirm that Orbital can display the message.</li>
       </ol>
-      <p class="sources">Google references <a href="https://support.google.com/cloud/answer/15544987?hl=en#personal-mode" target="_blank" rel="noopener noreferrer">Auth Platform and Personal mode</a> · <a href="https://support.google.com/cloud/answer/15549257?hl=en" target="_blank" rel="noopener noreferrer">OAuth clients and JSON download</a> · <a href="https://support.google.com/cloud/answer/15549945?hl=en" target="_blank" rel="noopener noreferrer">Test users and expiration</a>.</p>
+      <p class="sources">Google references <a href="https://support.google.com/cloud/answer/15544987?hl=en" target="_blank" rel="noopener noreferrer">Auth Platform and Personal mode</a> · <a href="https://docs.cloud.google.com/service-usage/docs/enable-disable" target="_blank" rel="noopener noreferrer">Enable APIs in a project</a> · <a href="https://support.google.com/cloud/answer/15549257?hl=en" target="_blank" rel="noopener noreferrer">OAuth clients and JSON download</a> · <a href="https://support.google.com/cloud/answer/15549945?hl=en" target="_blank" rel="noopener noreferrer">Test users and expiration</a>.</p>
     </section>
 
     <section id="icloud" aria-labelledby="icloud-heading">
@@ -139,12 +150,16 @@
         <li>Repeat on the <strong>iCloud</strong> tab. Use a known message that is still in the iCloud Inbox if recent mail is sparse.</li>
       </ol>
       <p class="note">Inbox previews in this window stay on your PC. The AI test below shares selected results with the backend you choose.</p>
-      <details>
-        <summary>Optional test through the assistant</summary>
+      <details open>
+        <summary>Use Gmail or iCloud Mail in the Orb’s text box</summary>
+        <p>Connecting mail enables local Inbox previews. To use the inbox in chat, turn on email access for the selected AI backend.</p>
         <ol>
           <li>In the tray’s <strong>AI backend and model</strong> menu, select Antigravity, Claude Code, or Codex.</li>
-          <li>Choose <strong>Use accounts for next request…</strong>, review the sharing prompt, and select <strong>Email</strong>.</li>
-          <li>Within two minutes, type or speak <strong>“Search my Gmail inbox for messages with ‘Orbital connectivity test’ in the subject.”</strong> Substitute a subject you can share with the selected backend. Repeat for iCloud after enabling access again from the tray.</li>
+          <li>Click <strong>Text</strong> on the Orb, then click <strong>Accounts</strong> beside the message field. You can also right-click the tray icon and choose <strong>Turn on AI account access…</strong>.</li>
+          <li>Review the prompt that names your backend and accounts, then select <strong>Email</strong>. Orbital saves that choice across restarts.</li>
+          <li>Type <strong>“Search my Gmail inbox for messages with ‘Orbital connectivity test’ in the subject.”</strong> Substitute a subject you can share with the selected backend, then click <strong>Send</strong>.</li>
+          <li>To check iCloud, ask the Orb to search your iCloud inbox. The same permission covers additional requests for the accounts shown when you turned access on.</li>
+          <li>To revoke access, click the selected <strong>Accounts</strong> button again or choose <strong>Turn off AI account access</strong> in the tray.</li>
         </ol>
       </details>
       <details>
@@ -167,6 +182,8 @@
         <dd>Download a client of type <strong>Desktop app</strong> from Google Auth Platform. If the client secret is no longer available, create a fresh Desktop client and download the JSON while its creation dialog is open.</dd>
         <dt>Google connects but the Inbox is unavailable</dt>
         <dd>Verify the Gmail API is enabled in the same Cloud project. In Orbital choose <strong>Change access</strong>, enable <strong>Read email</strong>, and grant Gmail read access on Google’s consent screen.</dd>
+        <dt>Search works in settings, but the Orb says it cannot access email</dt>
+        <dd>Check whether AI account access is on for the current backend. To enable it, select <strong>Accounts</strong> in the text box or <strong>Turn on AI account access…</strong> in the tray, choose <strong>Email</strong>, and resend the request. If access already covers calendars only, turn it off and then turn it on with <strong>Email</strong> or <strong>Email and calendars</strong>.</dd>
         <dt>iCloud Mail authentication fails</dt>
         <dd>Confirm the mailbox opens at iCloud.com. Enter its primary address under <strong>iCloud Mail address</strong> if it differs from the Apple sign-in address. Generate a new app-specific password if the saved one was revoked or your main Apple Account password changed.</dd>
         <dt>Remove a test connection</dt>

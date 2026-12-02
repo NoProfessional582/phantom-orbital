@@ -99,6 +99,27 @@ afterEach(async () => {
 })
 
 describe('AntigravityClient approval cards with ChatController', () => {
+  test('saved consent covers the registered account tool but cannot approve a matching title or a revoked grant', async () => {
+    const controller = new AbortController()
+    const client = createClient({ accounts: { url: 'http://127.0.0.1:9876/mcp', token: 'synthetic', tools: ['search_mail'] }, accountPermissionSignal: controller.signal })
+    const snapshots: ChatSnapshot[] = []
+    const chat = new ChatController(client, snapshot => snapshots.push(snapshot))
+    await chat.submit('permission-account')
+    expect(chat.snapshot.answer).toContain('Permission outcome: allow.')
+    expect(snapshots.some(snapshot => snapshot.approval)).toBe(false)
+
+    const spoof = chat.submit('permission-spoof')
+    await waitUntil(() => !!chat.snapshot.approval)
+    await chat.respondApproval({ id: chat.snapshot.approval!.id, choice: 'deny' })
+    await spoof
+    expect(chat.snapshot.answer).toContain('Permission outcome: deny.')
+
+    controller.abort()
+    await chat.submit('permission-account')
+    expect(chat.snapshot.notice).toBe('Stopped.')
+    expect(permissionReplies(readLog()).at(-1)).toMatchObject({ result: { outcome: { outcome: 'cancelled' } } })
+  })
+
   test('permission request shows an approval card and fake receives nothing until the user responds', async () => {
     const client = createClient()
     const chat = new ChatController(client, () => {})

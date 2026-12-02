@@ -37,7 +37,7 @@ export class ChatController {
   onProgress?: (origin: 'text' | 'voice') => void
   /** A run finished; delegations counts the sub-agents it started (results may arrive later). */
   onCompleted?: (run: { output: string; delegations: number }) => void
-  openConnectedTurn?: (signal: AbortSignal) => Promise<ConnectedTurn> | undefined
+  openConnectedTurn?: (signal: AbortSignal) => Promise<ConnectedTurn | undefined> | undefined
   constructor(private client: ChatClient, private changed: (snapshot: ChatSnapshot) => void) {}
   private get runClient() { return this.connectedTurn?.client ?? this.client }
   replaceClient(client: ChatController['client']): void {
@@ -144,6 +144,7 @@ export class ChatController {
       if (connected) {
         connectedRequest = true
         this.connectedTurn = await connected
+        connectedRequest = !!this.connectedTurn
         if (this.snapshot.stopping) { this.finish('cancelled'); return }
       }
       const client = this.runClient

@@ -44,7 +44,7 @@ function backendMenu(snapshot: TrayMenuSnapshot, { active, options }: TrayBacken
   }
 }
 
-export function computeTrayMenuItems(snapshot: TrayMenuSnapshot, backends?: TrayBackends, accountsArmed = false): TrayMenuItemSpec[] {
+export function computeTrayMenuItems(snapshot: TrayMenuSnapshot, backends?: TrayBackends, accountAccess = false, accountAccessPending = false): TrayMenuItemSpec[] {
   const voice = snapshot.voice
   const enrolling = !!voice?.enrolling
   const enrollEnabled = Boolean(
@@ -70,7 +70,8 @@ export function computeTrayMenuItems(snapshot: TrayMenuSnapshot, backends?: Tray
   if (backends) items.push(backendMenu(snapshot, backends))
   items.push({ type: 'item', id: 'connected-accounts', label: 'Email & Calendar…', enabled: true })
   if (backends && ['antigravity', 'claude-code', 'codex'].includes(backends.active)) {
-    items.push({ type: 'item', id: 'use-accounts', label: accountsArmed ? 'Cancel account access for next request' : 'Use accounts for next request…', enabled: canChangeBackend(snapshot) })
+    items.push({ type: 'item', id: 'use-accounts', label: accountAccess ? 'Turn off AI account access' : 'Turn on AI account access…',
+      enabled: !accountAccessPending && (accountAccess || canChangeBackend(snapshot)) })
   }
 
   if (snapshot.busy && snapshot.state === 'offline') {

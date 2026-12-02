@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { CalendarEventChoice } from '../shared/connected-accounts'
 contextBridge.exposeInMainWorld('orb', {
   hit: (inside: boolean) => ipcRenderer.send('orb:hit', inside),
   chrome: (visible: boolean) => ipcRenderer.send('orb:chrome', visible),
@@ -7,9 +8,11 @@ contextBridge.exposeInMainWorld('orb', {
   drag: (action: 'start' | 'move' | 'end', x = 0, y = 0) => ipcRenderer.send('orb:drag', action, x, y),
   hide: () => ipcRenderer.send('orb:hide'),
   submit: (text: string) => ipcRenderer.send('orb:submit', text),
+  accounts: () => ipcRenderer.send('orb:use-accounts'),
   textActivity: (hasDraft: boolean) => ipcRenderer.send('orb:text-activity', hasDraft),
   stop: () => ipcRenderer.send('orb:stop'),
   approval: (id: string, choice: 'once' | 'deny') => ipcRenderer.send('orb:approval', { id, choice }),
+  eventApproval: (id: string, choice: CalendarEventChoice) => ipcRenderer.send('orb:event-approval', id, choice),
   newConversation: () => ipcRenderer.send('orb:new-conversation'),
   toggleInput: () => ipcRenderer.send('orb:toggle-input'),
   dismiss: () => ipcRenderer.send('orb:dismiss'),

@@ -154,11 +154,11 @@ Right-click the Phantom Orbital icon in the Windows notification area and choose
 
 - **Google** uses a Desktop app OAuth client from Google Cloud. For your own account, use Google Auth Platform Personal mode. Enable the Gmail API for email and the Calendar API for calendars in the same Cloud project. Download the client JSON and select it in Orbital, then grant the selected access in your browser.
 - **iCloud** uses your Apple Account email and an app-specific password. Two-factor authentication must be enabled to generate one. If your iCloud Mail address differs from your Apple Account email, enter it in the Mail address field.
-- To add an event, select **Allow confirmed event creation** when connecting. Open a writable calendar, choose **New event**, and review the destination and time in the confirmation dialog. Orbital creates the event after you confirm.
+- To add an event, select **Allow confirmed event creation** when connecting. Open a writable calendar, choose **New event**, and check the review card before choosing **Create event**.
 
 Orbital stores credentials using Windows-protected encryption. **Disconnect** removes the local credentials. You can also revoke access in your Google Account or revoke the app-specific password in your Apple Account.
 
-With Antigravity, Claude Code, or Codex selected, choose **Use accounts for next request…** in the tray and choose Email, Calendars, or both. Type or speak the request within two minutes. Orbital uses a fresh agent session and can send selected message or calendar details to that AI provider. Check your backend account's data and training settings before sharing private account data. Account access ends with the request. For an event proposal, check the account, calendar, and time in Orbital's confirmation window before choosing **Create event**.
+With Antigravity, Claude Code, or Codex selected, click **Accounts** beside the text input or choose **Turn on AI account access…** in the tray. Choose Email, Calendars, or both. Orbital saves the choice for that backend and those accounts across restarts. While access is on, Orbital uses an isolated agent session for each request and can send selected message or calendar details to that AI provider when you ask for them. Click **Accounts** again or choose **Turn off AI account access** in the tray to revoke it. For an event proposal, check the account, calendar, and time in the Orb's review card before choosing **Create event**.
 
 ## Personas
 

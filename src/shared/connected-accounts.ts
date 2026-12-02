@@ -38,6 +38,19 @@ export interface EventInput {
   end: string
 }
 
+export interface CalendarEventReview {
+  id: string
+  title: string
+  calendar: string
+  account: string
+  start: string
+  end: string
+  timeZone: string
+  pending: boolean
+}
+
+export type CalendarEventChoice = 'create' | 'cancel'
+
 export interface GoogleConnection {
   clientConfig: string
   mail: boolean
@@ -62,6 +75,8 @@ export interface ConnectedAccountsApi {
   calendars(provider: AccountProvider): Promise<ConnectedCalendar[]>
   events(provider: AccountProvider, calendarId: string): Promise<ConnectedEvent[]>
   createEvent(provider: AccountProvider, input: EventInput): Promise<boolean>
+  eventDecision(id: string, choice: CalendarEventChoice): void
+  onEventReview(callback: (review: CalendarEventReview | undefined) => void): () => void
   searchMail(provider: AccountProvider, subject: string): Promise<MailSummary[]>
   readMail(provider: AccountProvider, id: string): Promise<ConnectedMail>
   openSetup(provider: AccountProvider): Promise<void>

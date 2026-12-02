@@ -119,11 +119,12 @@ test('the backend menu marks the active backend and model and disables switching
   expect(menu({ voice: baseVoice({ state: 'armed' }) })).toMatchObject({ enabled: true })
 })
 
-test('the supported backend tray offers one-request access and shows when it is armed', () => {
+test('the supported backend tray can revoke account access during a request', () => {
   const backends = { active: 'codex' as const, options: [] }
-  const access = (snapshot: TrayMenuSnapshot, armed = false) => computeTrayMenuItems(snapshot, backends, armed)
+  const access = (snapshot: TrayMenuSnapshot, active = false, pending = false) => computeTrayMenuItems(snapshot, backends, active, pending)
     .find(item => item.type === 'item' && item.id === 'use-accounts')
-  expect(access(baseSnapshot())).toMatchObject({ label: 'Use accounts for next request…', enabled: true })
-  expect(access(baseSnapshot(), true)).toMatchObject({ label: 'Cancel account access for next request', enabled: true })
+  expect(access(baseSnapshot())).toMatchObject({ label: 'Turn on AI account access…', enabled: true })
+  expect(access(baseSnapshot({ busy: true }), true)).toMatchObject({ label: 'Turn off AI account access', enabled: true })
   expect(access(baseSnapshot({ busy: true }))).toMatchObject({ enabled: false })
+  expect(access(baseSnapshot(), true, true)).toMatchObject({ enabled: false })
 })
