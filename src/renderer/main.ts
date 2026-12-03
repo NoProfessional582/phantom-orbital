@@ -54,7 +54,7 @@ let voiceButton: HTMLButtonElement, holdButton: HTMLButtonElement
 for (const name of ['Text','Voice','Hold','Hide']) {
   const button = document.createElement('button'); button.textContent = name; button.title = name
   if (name === 'Hide') button.addEventListener('click', () => window.orb?.hide())
-  else if (name === 'Text') { button.title = 'Text (Ctrl+Shift+Space)'; button.addEventListener('click', () => { reveal(); window.orb?.toggleInput() }) }
+  else if (name === 'Text') { button.title = 'Text (Ctrl+Shift+F13)'; button.addEventListener('click', () => { reveal(); window.orb?.toggleInput() }) }
   else if (name === 'Voice') {
     voiceButton = button; button.dataset.action = 'voice-mode'; button.textContent = 'Off'
     button.setAttribute('aria-label', 'Off. Voice and audio capture are off. Next: PTT. Ctrl+Alt+M is emergency Off.')

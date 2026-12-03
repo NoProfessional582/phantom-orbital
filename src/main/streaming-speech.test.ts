@@ -58,14 +58,13 @@ test('backlog overflow explicitly stops partial speech without blocking captions
   release(); await tick()
 })
 
-test('duplicate snapshots and final output never replay; PTT stays closed during idle generation gaps', async () => {
+test('duplicate snapshots and final output never replay across idle generation gaps', async () => {
   const { voice, chat, sent, release } = await fixture()
   const id = chat.snapshot.speech!.id
   voice.receive({ type: 'speech-ack', stream: id, seq: 0 })
   voice.receive({ type: 'state', stream: id, state: 'idle' })
   voice.chatChanged(chat.snapshot); voice.chatChanged(chat.snapshot)
   release(); await tick()
-  voice.hold(true)
   voice.chatChanged(chat.snapshot)
   voice.receive({ type: 'speech-ack', stream: id, seq: 1 })
   voice.chatChanged(chat.snapshot)

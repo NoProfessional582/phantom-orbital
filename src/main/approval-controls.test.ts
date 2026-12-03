@@ -18,6 +18,9 @@ test('approval IPC checks exact main frame and hotkey requires a visible focused
 test('UI has deliberate once/deny and narrow IPC; hotkey registration is only a reservation', () => {
   const main = readFileSync('src/main/index.ts', 'utf8'), renderer = readFileSync('src/renderer/main.ts', 'utf8'), preload = readFileSync('src/preload/index.ts', 'utf8')
   expect(main).toContain("globalShortcut.register('Control+Alt+Y', () => {})")
+  // Claimed only while a card is up; released when it goes.
+  expect(main).toContain("globalShortcut.unregister('Control+Alt+Y')")
+  expect(main.indexOf("globalShortcut.register('Control+Alt+Y'")).toBeGreaterThan(main.indexOf('function syncApprovalShortcut'))
   expect(main).toContain('trustedControl(event, win?.webContents, locked)')
   expect(main).toContain("message.type === 'approval-hotkey'")
   expect(renderer).toContain("'Approve once'")

@@ -39,6 +39,19 @@ def test_approval_gesture_is_bound_to_displayed_card_and_requires_release_on_car
     assert observer.update('third', False, True) is None
 
 
-def test_ptt_chord_is_alt_plus_either_win_key_without_ctrl_or_shift():
-    source = (Path(__file__).parents[1] / 'hotkey.py').read_text()
-    assert "chord = down(0x12) and (down(0x5B) or down(0x5C)) and not down(0x11) and not down(0x10)" in source
+
+def test_another_key_during_the_hold_discards_and_needs_full_release():
+    from hotkey import HoldObserver
+    observer = HoldObserver()
+    observer.update(True, False)
+    assert observer.update(True, True) == 'start'
+    assert observer.update(True, True, spoiled=True) == 'discard'  # Win+Alt+R and friends
+    assert observer.update(True, True) is None  # still held: no new capture
+    assert observer.update(True, False) is None  # nothing left to release
+    assert observer.update(True, True) == 'start'
+
+
+def test_chord_scan_ignores_mouse_and_chord_keys():
+    from hotkey import OTHER_KEYS, MODIFIERS
+    assert not {0x01, 0x02, 0x12, 0xA4, 0xA5, 0x5B, 0x5C} & set(OTHER_KEYS)
+    assert MODIFIERS <= set(OTHER_KEYS) and 0x52 in OTHER_KEYS  # Ctrl/Shift and R spoil a hold

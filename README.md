@@ -46,10 +46,10 @@ Orbital appears in the lower-right corner. Drag it anywhere; it remembers the sp
 
 1. Click **Voice** to cycle the voice mode: **Off → PTT** (push-to-talk plus spoken replies) **→ Voice** (also listens for the wake phrase) **→ Off**. Voice is always Off at startup.
 2. Optional, only if you turn on `speakerFilter`: right-click the **tray icon → Enroll voice** and read six different short sentences (2–8 seconds each) in a quiet room, holding Alt+Win for each one. Only a numeric voice "fingerprint" is saved, in `%APPDATA%/phantom-orbital/voice-profiles/`; the audio is discarded.
-3. Hold **Alt+Win**, speak, release. Or switch to **Voice** mode and say "Hey Megan, what's on my calendar?"
+3. Hold **Alt+Win**, speak, release. Press Alt first and let go of Win first, or Windows may open the Start menu. Holding Alt+Win while Megan is talking or working stops her and starts listening as soon as she has stopped. Windows' own Win+Alt shortcuts (Win+Alt+R, Win+Alt+K and so on) are ignored: pressing another key during the hold throws the recording away. Or switch to **Voice** mode and say "Hey Megan, what's on my calendar?"
 4. **Ctrl+Alt+M** turns voice off immediately from anywhere.
 
-Ctrl+Shift+Space opens the text box.
+**Ctrl+Shift+F13** opens the text box. Most keyboards have no F13 key, so assign that chord to a spare key in your keyboard software (Logitech Options+, Razer Synapse, PowerToys Keyboard Manager) or click **Text**.
 
 ## Configure: `orb.config.json`
 

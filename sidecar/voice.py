@@ -1,6 +1,7 @@
 """Local-only models. No Hermes audio wrappers or runtime downloads."""
 import json
 import os
+import threading
 from pathlib import Path
 
 
@@ -38,6 +39,7 @@ class LocalModels:
             raise ModelMissing('Piper voice config invalid. Run scripts/setup-models.ps1 explicitly.') from exc
         self.whisper_factory = whisper_factory
         self.whisper = None
+        self.whisper_lock = threading.Lock()
         self.device = 'unloaded'
         self.piper = None
         self.piper_factory = None
@@ -67,34 +69,47 @@ class LocalModels:
                                      min_silence_duration_ms=300, speech_pad_ms=100))
         return np.concatenate([audio[s['start']:s['end']] for s in spans]) if spans else np.empty(0, dtype=np.float32)
 
+    def load_whisper(self, device=None):
+        """Load Whisper once (CUDA, else CPU). device='cpu' forces the CPU fallback."""
+        with self.whisper_lock:
+            if self.whisper is not None and (device is None or self.device == device):
+                return self.whisper
+            from faster_whisper import WhisperModel
+            factory = self.whisper_factory or WhisperModel
+            if device != 'cpu':
+                try:
+                    self.whisper = factory(str(self.root / 'whisper'), device='cuda',
+                                           compute_type='float16', local_files_only=True)
+                    self.device = 'cuda'
+                    return self.whisper
+                except Exception:
+                    pass
+            self.whisper = factory(str(self.root / 'whisper'), device='cpu',
+                                   compute_type='int8', local_files_only=True)
+            self.device = 'cpu'
+            return self.whisper
+
+    def run_whisper(self, audio):
+        whisper = self.load_whisper()
+        try:
+            segments, _ = whisper.transcribe(audio, language='en', beam_size=1, condition_on_previous_text=False)
+            return ' '.join(s.text.strip() for s in segments).strip()
+        except Exception:
+            # CUDA can load and still fail on first use (e.g. missing cuDNN): fall back to CPU once.
+            if self.device != 'cuda':
+                raise
+            whisper = self.load_whisper('cpu')
+            segments, _ = whisper.transcribe(audio, language='en', beam_size=1, condition_on_previous_text=False)
+            return ' '.join(s.text.strip() for s in segments).strip()
+
+    def warm(self):
+        """Load Whisper and run it once on silence, so the first request skips model and CUDA setup."""
+        import numpy as np
+        self.run_whisper(np.zeros(16000, dtype=np.float32))
+
     def transcribe(self, audio, trimmed=False):
         """Local Whisper text. Pass trimmed=True when the audio is already VAD-trimmed."""
         trimmed = audio if trimmed else self.trim(audio)
         if not len(trimmed):
             return ''
-        if self.whisper is None:
-            from faster_whisper import WhisperModel
-            factory = self.whisper_factory or WhisperModel
-            try:
-                self.whisper = factory(str(self.root / 'whisper'), device='cuda',
-                                       compute_type='float16', local_files_only=True)
-                self.device = 'cuda'
-            except Exception:
-                self.whisper = factory(str(self.root / 'whisper'), device='cpu',
-                                       compute_type='int8', local_files_only=True)
-                self.device = 'cpu'
-        try:
-            segments, _ = self.whisper.transcribe(trimmed, language='en', beam_size=1,
-                                                condition_on_previous_text=False)
-            return ' '.join(s.text.strip() for s in segments).strip()
-        except Exception:
-            if self.device != 'cuda':
-                raise
-            from faster_whisper import WhisperModel
-            factory = self.whisper_factory or WhisperModel
-            self.whisper = factory(str(self.root / 'whisper'), device='cpu',
-                                   compute_type='int8', local_files_only=True)
-            self.device = 'cpu'
-            segments, _ = self.whisper.transcribe(trimmed, language='en', beam_size=1,
-                                                condition_on_previous_text=False)
-            return ' '.join(s.text.strip() for s in segments).strip()
+        return self.run_whisper(trimmed)

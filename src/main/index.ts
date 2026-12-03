@@ -36,6 +36,7 @@ let configError = ''
 let voice: VoiceController | undefined
 let sidecar: SidecarClient | undefined
 let approvalShortcut = false
+let approvalShortcutRefused: string | undefined
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
 let connectedAccounts: ConnectedAccountsWindow | undefined
@@ -160,10 +161,12 @@ function create() {
     voice = new VoiceController(chat, message => sidecar?.send(message), () => {
       if (!voice?.snapshot.enabled || voice.snapshot.muted || ['transcribing', 'speaking', 'error'].includes(voice.snapshot.state)) holding = false
       publishChat()
-    })
+    }, () => { cancelAccountActivity(); void chat.stop() })
     sidecar = new SidecarClient(join(app.getAppPath(), 'sidecar'), message => {
       if (message.type === 'approval-hotkey') {
         if (approvalShortcut && canApproveHotkey(chat.snapshot.approval, !!win?.isVisible(), !!win?.isFocused(), locked, message.id)) void chat.respondApproval({ id: chat.snapshot.approval!.id, choice: 'once' })
+      } else if (message.type === 'ptt-interrupt') {
+        if (!locked) voice?.interrupt()
       } else voice?.receive(message)
     }, () => voice?.disconnected(), mock && process.argv.includes('--voice-smoke'),
     join(app.getPath('userData'), 'voice-profiles', 'registered.json'),
@@ -229,20 +232,15 @@ function create() {
     // Hermes reminder scripts deliver here while Orb is visible, else they toast.
     reminderInbox = new ReminderInbox(join(app.getPath('userData'), 'reminders'), () => !!win?.isVisible() && !locked, notify)
     reminderInbox.start()
-    const shortcut = globalShortcut.register('CommandOrControl+Shift+Space', toggleInput)
+    const shortcut = globalShortcut.register('CommandOrControl+Shift+F13', toggleInput)
     if (!shortcut) {
-      chat.warn('Ctrl+Shift+Space is unavailable globally (already reserved by another app/system). Click Text to chat.')
+      chat.warn('Ctrl+Shift+F13 is unavailable globally (already reserved by another app/system). Click Text to chat.')
       win.webContents.on('before-input-event', (event, input) => {
-        if (input.type === 'keyDown' && !input.isAutoRepeat && input.control && input.shift && !input.alt && !input.meta && input.code === 'Space') {
+        if (input.type === 'keyDown' && !input.isAutoRepeat && input.control && input.shift && !input.alt && !input.meta && input.code === 'F13') {
           event.preventDefault(); toggleInput()
         }
       })
     }
-    // Registration itself checks reservation without injecting the chord.
-    // Reserve only; authenticated physical down/up edges prevent OS autorepeat
-    // from approving a second card. A held chord across restart is not armed.
-    approvalShortcut = globalShortcut.register('Control+Alt+Y', () => {})
-    if (!approvalShortcut) chat.warn('Ctrl+Alt+Y is reserved by another app/system. Use the approval buttons.')
     const muteShortcut = globalShortcut.register('Control+Alt+M', () => { if (!locked) voice?.mute() })
     // Push-to-talk (Alt+Win) is observed by the sidecar on Windows; it cannot be reserved.
     const pttHotkey = process.platform === 'win32'
@@ -302,9 +300,31 @@ function notify(reminder: Reminder) {
   win?.webContents.send('orb:reveal')
 }
 
+/** Claim Ctrl+Alt+Y only while an approval card is up, so other apps keep it the rest of the time. */
+function syncApprovalShortcut(card: ChatSnapshot['approval']) {
+  if (gallery || uiPreview) return
+  const wanted = !!card && !card.pending && !locked
+  if (!wanted) {
+    if (approvalShortcut) globalShortcut.unregister('Control+Alt+Y')
+    approvalShortcut = false
+    approvalShortcutRefused = undefined
+    return
+  }
+  if (approvalShortcut || approvalShortcutRefused === card.id) return
+  // Registration itself checks reservation without injecting the chord.
+  // Reserve only; authenticated physical down/up edges prevent OS autorepeat
+  // from approving a second card. A held chord across restart is not armed.
+  approvalShortcut = globalShortcut.register('Control+Alt+Y', () => {})
+  if (!approvalShortcut) {
+    approvalShortcutRefused = card.id
+    chat.warn('Ctrl+Alt+Y is reserved by another app/system. Use the approval buttons.')
+  }
+}
+
 function publishChat(snapshot: ChatSnapshot = chat.snapshot) {
   if (!win || gallery) return
   const card = snapshot.approval
+  syncApprovalShortcut(card)
   sidecar?.send({ type: 'approval-hotkey', enabled: approvalShortcut, card: card && canApproveHotkey(card, win.isVisible(), win.isFocused(), locked, card.id) ? card.id : null })
   const notice = snapshot.notice || voice?.snapshot.notice || ''
   const expanded = snapshot.inputOpen || !!(snapshot.user || snapshot.answer || notice || snapshot.approval || orbEventReview || reminders.length)
@@ -564,8 +584,7 @@ for (const channel of ['submit', 'use-accounts', 'text-activity', 'stop', 'toggl
     if (channel === 'text-activity' && args.length === 1 && typeof args[0] === 'boolean') { holding = false; voice?.textActivity(args[0]); return }
     if (channel === 'submit' && args.length === 1) { holding = false; voice?.textActivity(false); void chat.submit(args[0]) }
     else if (channel === 'ptt' && args.length === 1 && typeof args[0] === 'boolean') {
-      voice?.hold(args[0])
-      holding = args[0] && !!voice?.snapshot.enabled && !voice.snapshot.muted && !chat.snapshot.busy
+      holding = !!voice?.hold(args[0])
       if (holding) { ignore = false; win?.setIgnoreMouseEvents(false) }
     }
     else if (args.length === 0) {

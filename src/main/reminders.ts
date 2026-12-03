@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync, type FSWatcher } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 
@@ -20,6 +20,7 @@ export function parseReminder(raw: string): Reminder | undefined {
 
 export class ReminderInbox {
   private timer?: ReturnType<typeof setInterval>
+  private watcher?: FSWatcher
   private lastPresence = 0
   readonly inbox: string
   readonly presence: string
@@ -30,11 +31,20 @@ export class ReminderInbox {
   start() {
     mkdirSync(this.inbox, { recursive: true })
     this.tick()
-    this.timer = setInterval(() => this.tick(), 500)
+    // A dropped file is delivered as soon as it lands; the heartbeat timer also
+    // re-checks the folder in case the watcher misses an event.
+    try {
+      this.watcher = watch(this.inbox, (_event, name) => { if (!name || String(name).endsWith('.json')) this.drain() })
+      this.watcher.on('error', () => { this.watcher?.close(); this.watcher = undefined })
+      this.watcher.unref?.()
+    } catch { /* heartbeat polling still delivers */ }
+    this.timer = setInterval(() => this.tick(), PRESENCE_INTERVAL_MS)
     this.timer.unref?.()
   }
   stop() {
     clearInterval(this.timer)
+    this.watcher?.close()
+    this.watcher = undefined
     try { rmSync(this.presence, { force: true }) } catch { /* best effort */ }
   }
   /** Rewrite presence immediately, e.g. on show/hide/lock. */
@@ -47,7 +57,11 @@ export class ReminderInbox {
     } catch { /* next tick retries */ }
   }
   tick() {
-    if (this.now() - this.lastPresence >= PRESENCE_INTERVAL_MS) this.touch()
+    // Small tolerance so timer jitter never skips a heartbeat.
+    if (this.now() - this.lastPresence >= PRESENCE_INTERVAL_MS - 100) this.touch()
+    this.drain()
+  }
+  drain() {
     let names: string[]
     try { names = readdirSync(this.inbox).filter(name => name.endsWith('.json')).sort() } catch { return }
     for (const name of names) {

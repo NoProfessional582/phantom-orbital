@@ -115,7 +115,7 @@ try {
   await evaluate('window.__p4Off=window.orb.onChat(s=>window.__p4Snapshot=s);window.orb.dismiss()')
   await until('window.__p4Snapshot?.voice?.ready')
   assert.equal(await evaluate('window.__p4Snapshot.voice.enabled'), false)
-  assert.equal(await evaluate('window.__p4Snapshot.approvalShortcutAvailable'), true, 'registration conflict/readiness check before injecting Y')
+  assert.equal(await evaluate('window.__p4Snapshot.approvalShortcutAvailable'), false, 'Ctrl+Alt+Y is only claimed while a card is up')
   assert.equal(await evaluate('Object.keys(window.orb).some(k=>/token|key|credential|endpoint/i.test(k))'), false)
   readTrace = await traceMain()
 
@@ -143,6 +143,7 @@ try {
   for (let repetition = 1; repetition <= raceRepetitions; repetition++) {
     await runMain('globalThis.__p4Trace=[]')
     await submit('approval-race'); const held = await approval()
+    assert.equal(await evaluate('window.__p4Snapshot.approvalShortcutAvailable'), true, 'registration conflict/readiness check before injecting Y')
     // Regression: lose foreground before launching the native injector.
     // Fixture setup must refocus only its synthetic window, with keys released.
     await runMain('globalThis.__p4Blur()')

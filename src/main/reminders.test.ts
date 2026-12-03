@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
@@ -31,4 +31,18 @@ test('inbox publishes presence, delivers and deletes dropped reminders, and remo
     inbox.stop()
     expect(existsSync(inbox.presence)).toBe(false)
   } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('a dropped reminder is delivered by the folder watcher without waiting for the heartbeat', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'orb-reminders-'))
+  const inbox = new ReminderInbox(dir, () => true, r => got.push(r))
+  const got: Reminder[] = []
+  try {
+    inbox.start()
+    writeFileSync(join(inbox.inbox, 'd.json.tmp'), '{"message":"Stretch"}')
+    renameSync(join(inbox.inbox, 'd.json.tmp'), join(inbox.inbox, 'd.json'))
+    const deadline = Date.now() + 1500
+    while (!got.length && Date.now() < deadline) await new Promise(r => setTimeout(r, 20))
+    expect(got.map(r => r.message)).toEqual(['Stretch'])
+  } finally { inbox.stop(); rmSync(dir, { recursive: true, force: true }) }
 })

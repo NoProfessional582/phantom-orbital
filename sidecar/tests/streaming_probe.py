@@ -31,6 +31,7 @@ async def main(real=False):
         socket.socket.connect = socket.socket.connect_ex = socket.create_connection = deny
     local = LocalModels(Path(__file__).parents[1] / 'models') if real else None
     current = {'text': '', 'samples': 0, 'first': True, 'hold': False}
+    texts = {}  # synthesis runs ahead of playback, so track each clip's text
     resume = threading.Event()
 
     class Output:
@@ -53,15 +54,17 @@ async def main(real=False):
     audio = LocalAudio(Device())
     class Models:
         def synthesize(self, text):
-            current.update(text=text, samples=0, first=True)
             emit({'type': 'probe-synthesis', 'text': text})
-            return local.synthesize(text) if local else (np.ones(2500, dtype=np.float32), 22050)
+            pcm, rate = local.synthesize(text) if local else (np.ones(2500, dtype=np.float32), 22050)
+            texts[id(pcm)] = text
+            return pcm, rate
     class Sink:
         def cancel(self):
             resume.set()
             audio.cancel()
         def play(self, pcm, rate, cancelled, level):
             assert len(pcm) and np.isfinite(pcm).all()
+            current.update(text=texts.pop(id(pcm), ''), samples=0, first=True)
             audio.play(pcm, rate, cancelled, level)
             if not cancelled.is_set():
                 assert current['samples'] == len(pcm)

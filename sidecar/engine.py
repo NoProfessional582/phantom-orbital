@@ -1,5 +1,6 @@
 """PTT state owner. Only accepted text and numeric levels leave this process."""
 import asyncio
+from contextlib import suppress
 import json
 import threading
 import queue
@@ -47,6 +48,8 @@ class Engine:
         self.filler_last = None
         self.filler_prewarm = None
         self.filler_waiting = None
+        self.start_pending = False  # PTT held through an interruption: listen once it is possible
+        self.stt_prewarm = None
 
     def cancel(self, preserve_activation=False):
         self.followup = None
@@ -96,7 +99,26 @@ class Engine:
         task = asyncio.create_task(coro)
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
-        task.add_done_callback(lambda _: asyncio.get_running_loop().call_soon(self.arm))
+        task.add_done_callback(lambda _: asyncio.get_running_loop().call_soon(self.resume))
+
+    def resume(self):
+        self.try_start()
+        self.arm()
+
+    def can_start(self):
+        return (self.enabled and not self.muted and not self.paused and not self.speech_stream
+                and self.state in ('idle', 'armed') and not self.tasks)
+
+    def try_start(self):
+        if self.start_pending and self.can_start():
+            self.start_pending = False
+            self.begin_listening()
+
+    def begin_listening(self):
+        if self.activation:
+            self.cancel(preserve_activation=True)
+        self.audio.start(self.level)
+        self.status('listening')
 
     async def wait(self):
         if self.tasks:
@@ -209,6 +231,8 @@ class Engine:
                 return
             self.mode_revision = revision
             self.muted = False
+            if mode == 'off':
+                self.start_pending = False
             if mode != 'active' or not self.enabled:
                 self.cancel()
             self.enabled = mode != 'off'
@@ -218,6 +242,8 @@ class Engine:
                          or len(self.progress_cache) < len(self.persona.progress)
                          or len(self.tools_cache) < len(self.persona.tools))):
                 self.filler_prewarm = asyncio.create_task(self.prewarm_fillers())
+            if self.enabled and self.stt_prewarm is None and callable(getattr(self.models, 'warm', None)):
+                self.stt_prewarm = asyncio.create_task(self.prewarm_stt())
             if mode == 'active' and not self.activation:
                 self.emit({'type': 'wake-error', 'message': 'Not enrolled. Choose Enroll voice before Active.'})
             elif self.activation:
@@ -244,6 +270,11 @@ class Engine:
                 self.followup = None
                 self.awaiting_response = False
                 self.arm()
+            return
+        if kind == 'start' and data.get('pending') is True:
+            # Main stopped speech or a run for a held PTT; listen as soon as that settles.
+            self.start_pending = bool(self.enabled and not self.muted and not self.enrollment)
+            self.try_start()
             return
         if kind == 'start' and self.followup and not self.paused and not self.speech_stream:
             self.cancel(preserve_activation=True)
@@ -303,22 +334,31 @@ class Engine:
             self.cancel()
             self.enrollment = Enrollment()
             self.speaker_status()
+        elif kind == 'discard':
+            # A Win+Alt+<key> Windows shortcut, not speech: drop the capture, send nothing.
+            self.start_pending = False
+            if self.state == 'listening':
+                self.audio.cancel()
+                self.level(0)
+                self.status('idle')
+                self.arm()
         elif kind == 'mode':
             self.enabled = data.get('enabled') is True
             if not self.enabled:
                 self.cancel()
         elif kind == 'mute':
+            self.start_pending = False
             self.muted = data.get('muted') is True
             self.cancel()
         elif kind == 'cancel':
-            self.cancel()
+            self.cancel()  # a held interrupting PTT survives this; release or mute ends it
         elif kind == 'pause':
             self.paused = data.get('paused') is True
             if self.paused and self.state in ('listening', 'followup', 'arming', 'armed', 'capturing', 'verifying'):
                 self.cancel(preserve_activation=True)
             if not self.paused:
                 self.awaiting_response = False
-                self.arm()
+                self.resume()
         elif kind == 'speak' and self.enabled and not self.muted:
             chunks = data.get('chunks')
             # Even a one-character JSON string costs four bytes with its separator.
@@ -338,11 +378,10 @@ class Engine:
             self.cancelled = threading.Event()
             self.status('speaking')
             self.launch(self.speak(chunks, self.generation, self.cancelled))
-        elif kind == 'start' and self.enabled and not self.muted and not self.paused and not self.speech_stream and self.state in ('idle', 'armed') and not self.tasks:
-            if self.activation:
-                self.cancel(preserve_activation=True)
-            self.audio.start(self.level)
-            self.status('listening')
+        elif kind == 'start' and self.can_start():
+            self.begin_listening()
+        elif kind == 'release' and self.start_pending:
+            self.start_pending = False
         elif kind == 'release' and self.state == 'listening':
             pcm = self.audio.finish()
             self.start_filler(pcm)
@@ -400,9 +439,16 @@ class Engine:
                 self.status('error')
                 self.emit({'type': 'error', 'message': 'Local transcription failed. No cloud fallback.'})
 
+    async def play_chunk(self, pcm, rate, cancelled, level):
+        async with self.playback:
+            if not cancelled.is_set():
+                await asyncio.to_thread(self.audio.play, pcm, rate, cancelled, level)
+
     async def speak_stream(self, stream, generation, cancelled):
+        """Synthesize the next sentence while the current one plays, so replies have no gaps."""
         identity = stream['id']
         played = False
+        playing = None  # (task, seq, size, samples) for the sentence now playing
         def status(state):
             if generation == self.generation:
                 self.state = state
@@ -410,34 +456,48 @@ class Engine:
         def level(value):
             if not cancelled.is_set():
                 self.emit({'type': 'level', 'value': max(0., min(1., float(value))), 'stream': identity})
+        async def finish(entry):
+            nonlocal played
+            task, seq, size, samples = entry
+            await task
+            if cancelled.is_set():
+                return False
+            played = played or samples > 0
+            stream['queue'].pop(0)
+            stream['bytes'] -= size
+            level(0)
+            self.emit({'type': 'speech-ack', 'stream': identity, 'seq': seq})
+            return True
         try:
             while not cancelled.is_set():
-                if not stream['queue']:
+                ahead = 1 if playing else 0  # queue[0] is playing; synthesize the one after it
+                if len(stream['queue']) <= ahead:
+                    if playing:
+                        entry, playing = playing, None
+                        if not await finish(entry):
+                            return
+                        continue
                     if stream['finished']:
                         break
                     status('idle')
                     stream['wake'].clear()
                     await stream['wake'].wait()
                     continue
-                seq, text, size = stream['queue'][0]
-                status('speaking')
+                seq, text, size = stream['queue'][ahead]
+                if not playing:
+                    status('speaking')
                 async with self.inference:
                     if cancelled.is_set():
                         return
                     pcm, rate = await asyncio.to_thread(self.models.synthesize, text)
-                    if cancelled.is_set():
-                        return
-                    async with self.playback:
-                        if cancelled.is_set():
-                            return
-                        await asyncio.to_thread(self.audio.play, pcm, rate, cancelled, level)
                 if cancelled.is_set():
                     return
-                played = played or len(pcm) > 0
-                stream['queue'].pop(0)
-                stream['bytes'] -= size
-                level(0)
-                self.emit({'type': 'speech-ack', 'stream': identity, 'seq': seq})
+                if playing:
+                    entry, playing = playing, None
+                    if not await finish(entry):
+                        return
+                status('speaking')
+                playing = (asyncio.create_task(self.play_chunk(pcm, rate, cancelled, level)), seq, size, len(pcm))
             if generation == self.generation:
                 self.speech_stream = None
                 status('idle')
@@ -447,6 +507,11 @@ class Engine:
                 self.cancel()
                 self.status('error')
                 self.emit({'type': 'error', 'stream': identity, 'message': 'Local streaming speech failed. Earlier speech may have played.'})
+        finally:
+            if playing and not playing[0].done():
+                cancelled.set()
+                with suppress(Exception):
+                    await playing[0]
 
     def filler_audio(self, text, cache=None):
         cache = self.filler_cache if cache is None else cache
@@ -465,6 +530,13 @@ class Engine:
                             await asyncio.to_thread(self.filler_audio, text, cache)
         except Exception:
             pass  # fillers are optional; a real synthesis failure surfaces on replies
+
+    async def prewarm_stt(self):
+        """Load speech recognition when voice turns on, not on the first request."""
+        try:
+            await asyncio.to_thread(self.models.warm)
+        except Exception:
+            self.stt_prewarm = None  # a real failure surfaces on the first transcript; retry next enable
 
     def start_progress(self, cache=None):
         """A long wait or a slow tool: play one ready line now; never wait for synthesis."""
@@ -508,18 +580,20 @@ class Engine:
             pass  # optional; never surface an error for a filler
 
     async def speak(self, chunks, generation, cancelled):
+        playing = None
         try:
-            async with self.inference:
-                for text in chunks:
-                    if cancelled.is_set():
-                        break
+            for text in chunks:
+                if cancelled.is_set():
+                    break
+                async with self.inference:
                     pcm, rate = await asyncio.to_thread(self.models.synthesize, text)
-                    if cancelled.is_set():
-                        break
-                    async with self.playback:
-                        if cancelled.is_set():
-                            break
-                        await asyncio.to_thread(self.audio.play, pcm, rate, cancelled, self.level)
+                if playing:
+                    await playing  # the next sentence was synthesized while this one played
+                if cancelled.is_set():
+                    break
+                playing = asyncio.create_task(self.play_chunk(pcm, rate, cancelled, self.level))
+            if playing:
+                await playing
             if generation == self.generation:
                 self.level(0)
                 self.status('idle')
@@ -527,3 +601,8 @@ class Engine:
             if generation == self.generation:
                 self.status('error')
                 self.emit({'type': 'error', 'message': 'Local speech failed. No cloud fallback.'})
+        finally:
+            if playing and not playing.done():
+                cancelled.set()
+                with suppress(Exception):
+                    await playing

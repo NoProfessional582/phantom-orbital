@@ -106,3 +106,41 @@ def test_followup_onset_uses_silero_without_endpoint_duration_gate(tmp_path, mon
     assert len(models.trim(pcm)) == len(pcm)
     assert [o.min_speech_duration_ms for o in seen] == [0, 150]
     assert seen[0].threshold == seen[1].threshold
+
+
+def test_warm_loads_and_exercises_whisper_and_falls_back_when_cuda_fails_on_first_use(tmp_path):
+    voice = module()
+    loads = []
+    class Whisper:
+        def __init__(self, device):
+            self.device = device
+        def transcribe(self, audio, **kw):
+            if self.device == 'cuda':
+                raise RuntimeError('cuDNN missing')
+            return [], None
+    def factory(path, **kw):
+        loads.append(kw['device'])
+        return Whisper(kw['device'])
+    models = voice.LocalModels(fake_models(tmp_path), whisper_factory=factory)
+    models.warm()
+    assert loads == ['cuda', 'cpu'] and models.device == 'cpu'
+    models.warm()
+    assert loads == ['cuda', 'cpu'], 'loaded once'
+
+
+def test_voice_mode_prewarms_speech_recognition_once():
+    import asyncio
+    from engine import Engine
+    from test_engine import Models, Audio
+    warmed = []
+    class Warm(Models):
+        def warm(self):
+            warmed.append(True)
+    async def run():
+        engine = Engine(Warm(), Audio(), lambda e: None)
+        await engine.command({'type': 'voice-mode', 'mode': 'voice', 'revision': 1})
+        await engine.stt_prewarm
+        await engine.command({'type': 'voice-mode', 'mode': 'off', 'revision': 2})
+        await engine.command({'type': 'voice-mode', 'mode': 'voice', 'revision': 3})
+        assert warmed == [True]
+    asyncio.run(run())

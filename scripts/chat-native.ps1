@@ -32,7 +32,7 @@ function Toggle(){
   $b=New-Object ChatWin32+RECT;[void][ChatWin32]::GetWindowRect($orb,[ref]$b)
   [void][ChatWin32]::SetCursorPos($b.Left+[int]$state.textCenter.x,$b.Top+[int]$state.textCenter.y);Pump 300
   [ChatWin32]::mouse_event(2,0,0,0,[UIntPtr]::Zero);[ChatWin32]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
- }else{[System.Windows.Forms.SendKeys]::SendWait('^+ ')}
+ }else{[System.Windows.Forms.SendKeys]::SendWait('^+{F13}')}
  Pump 500
 }
 $form=New-Object System.Windows.Forms.Form
@@ -70,6 +70,6 @@ try {
  Toggle;Probe 'closed';Probe 'prepare'
  [void][ChatWin32]::GetWindowRect($orb,[ref]$r)
  if(($r.Bottom-$r.Top) -ne 400){throw 'Dismissed chat did not restore 320x400 shell'}
- $toggle=if($TextControl){'Text button fallback (global hotkey not tested in this mode)'}else{'Ctrl+Shift+Space'}
+ $toggle=if($TextControl){'Text button fallback (global hotkey not tested in this mode)'}else{'Ctrl+Shift+F13'}
  Write-Output "Native chat PASS: $toggle open/close; native click/type/Enter; real mock caption; caption hit; three transparent points; backdrop click; 320x400 restored."
 } finally {$form.Close();$form.Dispose()}

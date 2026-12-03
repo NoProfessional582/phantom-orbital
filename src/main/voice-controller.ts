@@ -3,6 +3,9 @@ import { nextVoiceMode, validVoiceMode, type VoiceMode, type VoiceSnapshot } fro
 import type { ChatController } from './chat-controller'
 import { SentenceBuffer, SPEECH_FRAME_BYTES } from './speech-text'
 
+/** Sentences sent to the sidecar before the playing one is acknowledged. */
+const SPEECH_AHEAD = 2
+
 export class VoiceController {
   snapshot: VoiceSnapshot = { mode: 'off', nextMode: 'voice', activation: false, enabled: false, ready: false, muted: false, state: 'idle', level: 0, notice: '', device: 'unloaded', hotkeyAvailable: false, muteShortcutAvailable: false }
   private desiredMode: VoiceMode = 'off'
@@ -34,7 +37,7 @@ export class VoiceController {
   private wasBusy = false
   private expectingTranscript = false
   private pendingCancel = false
-  private stream?: { id: string; source: string; spoken: string[]; preamble: boolean; buffer: SentenceBuffer; queue: string[]; bytes: number; seq: number; waiting: boolean; final: boolean; finished: boolean; sent: boolean }
+  private stream?: { id: string; source: string; spoken: string[]; preamble: boolean; buffer: SentenceBuffer; queue: string[]; bytes: number; seq: number; inflight: number; final: boolean; finished: boolean; sent: boolean }
   /** Sentences spoken before Hermes turned to tools; the final answer skips them. */
   private preamble?: string[]
   private runId?: string
@@ -47,7 +50,7 @@ export class VoiceController {
   private draft = false
   private expiry?: ReturnType<typeof setTimeout>
   private expiryGeneration = 0
-  constructor(private chat: ChatController, private send: (message: object) => void, private changed: () => void) {}
+  constructor(private chat: ChatController, private send: (message: object) => void, private changed: () => void, private stopRun: () => void = () => { void chat.stop() }) {}
   textActivity(hasDraft: boolean) {
     // Last deliberate input owns the lifecycle. Never erase a renderer draft.
     if (this.stream || this.followup || this.snapshot.enrolling || ['listening', 'capturing', 'verifying', 'transcribing'].includes(this.snapshot.state)) this.stop(true, true)
@@ -107,14 +110,29 @@ export class VoiceController {
   mute() {
     this.setMode('off')
   }
+  /** Returns whether the hold will record (now, or once an interrupted reply settles). */
   hold(down: boolean) {
-    if (!down) this.send({ type: 'release' })
-    else if (this.snapshot.enabled && this.snapshot.ready && !this.snapshot.muted && !this.stream && !this.chat.snapshot.busy && (this.followup || ['idle', 'armed'].includes(this.snapshot.state))) {
+    if (!down) { this.send({ type: 'release' }); return false }
+    if (this.snapshot.enabled && this.snapshot.ready && !this.snapshot.muted && !this.stream && !this.chat.snapshot.busy && (this.followup || ['idle', 'armed'].includes(this.snapshot.state))) {
       this.clearExpiry()
       this.origin = 'voice'
       this.followup = undefined
       this.send({ type: 'start' })
+      return true
     }
+    return this.interrupt()
+  }
+  /** Push-to-talk while she speaks or the agent works: stop that, then listen once it settles. */
+  interrupt() {
+    const busy = this.chat.snapshot.busy
+    // An approval card needs a deliberate answer; never dismiss it by talking over it.
+    if (!this.snapshot.enabled || !this.snapshot.ready || this.snapshot.muted || this.snapshot.enrolling || this.chat.snapshot.approval || !busy && !this.stream) return false
+    if (busy) this.stopRun()
+    this.stop(true, true)
+    this.origin = 'voice'
+    this.send({ type: 'start', pending: true })
+    this.changed()
+    return true
   }
   stop(synchronize = true, preserveMode = false) {
     if (!preserveMode) this.desiredMode = this.snapshot.enabled ? 'voice' : 'off'
@@ -203,7 +221,7 @@ export class VoiceController {
         const text = speech.text
         if (!this.stream) {
           const id = this.preamble === undefined ? speech.id : `${speech.id}:final`
-          this.stream = { id, source: speech.id, spoken: [], preamble: false, buffer: new SentenceBuffer(), queue: [], bytes: 0, seq: 0, waiting: false, final: false, finished: false, sent: false }
+          this.stream = { id, source: speech.id, spoken: [], preamble: false, buffer: new SentenceBuffer(), queue: [], bytes: 0, seq: 0, inflight: 0, final: false, finished: false, sent: false }
           this.send({ type: 'speech-begin', stream: id })
         }
         const stream = this.stream
@@ -238,11 +256,14 @@ export class VoiceController {
   }
   private pump() {
     const stream = this.stream
-    if (!stream || stream.waiting || stream.finished) return
-    if (stream.queue.length) {
-      stream.waiting = true; stream.sent = true
-      this.send({ type: 'speech-append', stream: stream.id, seq: stream.seq, text: stream.queue[0] })
-    } else if (stream.final) {
+    if (!stream || stream.finished) return
+    // Keep one sentence queued behind the one playing so the sidecar synthesizes it during playback.
+    while (stream.inflight < SPEECH_AHEAD && stream.inflight < stream.queue.length) {
+      stream.sent = true
+      this.send({ type: 'speech-append', stream: stream.id, seq: stream.seq + stream.inflight, text: stream.queue[stream.inflight] })
+      stream.inflight++
+    }
+    if (!stream.inflight && !stream.queue.length && stream.final) {
       stream.finished = true
       this.send({ type: 'speech-finish', stream: stream.id })
     }
@@ -274,9 +295,9 @@ export class VoiceController {
     if (typeof data.stream === 'string' && data.stream !== this.stream?.id) return
     if (data.type === 'speech-ack') {
       const stream = this.stream
-      if (stream && stream.waiting && data.seq === stream.seq) {
+      if (stream && stream.inflight && data.seq === stream.seq) {
         stream.bytes -= Buffer.byteLength(stream.queue.shift()!, 'utf8')
-        stream.waiting = false; stream.seq++
+        stream.inflight--; stream.seq++
         this.pump()
       }
       return
