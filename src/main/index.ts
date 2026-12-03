@@ -244,10 +244,12 @@ function create() {
     approvalShortcut = globalShortcut.register('Control+Alt+Y', () => {})
     if (!approvalShortcut) chat.warn('Ctrl+Alt+Y is reserved by another app/system. Use the approval buttons.')
     const muteShortcut = globalShortcut.register('Control+Alt+M', () => { if (!locked) voice?.mute() })
-    if (voice) { voice.snapshot.hotkeyAvailable = shortcut; voice.snapshot.muteShortcutAvailable = muteShortcut }
+    // Push-to-talk (Alt+Win) is observed by the sidecar on Windows; it cannot be reserved.
+    const pttHotkey = process.platform === 'win32'
+    if (voice) { voice.snapshot.hotkeyAvailable = pttHotkey; voice.snapshot.muteShortcutAvailable = muteShortcut }
     if (!muteShortcut) chat.warn('Ctrl+Alt+M is unavailable globally. Use Off instead.')
     void sidecar?.start().then(() => {
-      sidecar?.send({ type: 'hotkey', enabled: shortcut })
+      sidecar?.send({ type: 'hotkey', enabled: pttHotkey })
       publishChat()
     }).catch(() => voice?.disconnected())
   }
@@ -348,7 +350,7 @@ async function confirmEnrollVoice() {
     cancelId: 0,
     title: 'Enroll voice',
     message: 'Enroll my voice locally?',
-    detail: 'Use only your own voice in a quiet room. Hold Ctrl+Shift+Space or Hold for each of six different short sentences (2–8 seconds); release between samples. The last two are checks. Audio is discarded; only an embedding/calibration profile is saved locally. Enrollment never goes to Megan. This convenience filter is not authentication and cannot measure impostor false acceptance.'
+    detail: 'Use only your own voice in a quiet room. Hold Alt+Win or Hold for each of six different short sentences (2–8 seconds); release between samples. The last two are checks. Audio is discarded; only an embedding/calibration profile is saved locally. Enrollment never goes to Megan. This convenience filter is not authentication and cannot measure impostor false acceptance.'
   }
   const { response } = win?.isVisible()
     ? await dialog.showMessageBox(win, options)

@@ -1,8 +1,9 @@
 """Observe the real Windows chord using stdlib ctypes, not key-repeat timing.
 
-Electron reserves Ctrl+Shift+Space; this process reads the high (down) bit of
+Push-to-talk is Alt+Win (either Win key). Windows cannot reserve a
+modifier-only chord, so this process reads the high (down) bit of
 GetAsyncKeyState every 10ms. No key injection, OS registration changes or hook
-package. Losing a chord modifier counts as release. Disabled until Voice mode.
+package. Losing a chord key counts as release. Disabled until Voice mode.
 """
 import asyncio
 import ctypes
@@ -56,7 +57,7 @@ async def observe(engine, allowed, approval_allowed=lambda: False, emit=lambda d
     def down(key):
         return bool(get_state(key) & 0x8000)
     while True:
-        chord = down(0x11) and down(0x10) and down(0x20) and not down(0x12) and not down(0x5B) and not down(0x5C)
+        chord = down(0x12) and (down(0x5B) or down(0x5C)) and not down(0x11) and not down(0x10)
         action = observer.update(allowed() and engine.enabled and not engine.muted and not engine.paused, chord)
         if action:
             await engine.command({'type': action})

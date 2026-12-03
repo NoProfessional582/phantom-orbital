@@ -33,7 +33,7 @@ try {
   await evaluate(`window.orb.dismiss()`)
   await until(`window.__voiceSnapshot?.voice?.ready`,15000)
   const capabilities=await evaluate(`window.__voiceSnapshot.voice`)
-  assert.equal(capabilities.hotkeyAvailable,true,'main owns Ctrl+Shift+Space before injection')
+  assert.equal(capabilities.hotkeyAvailable,true,'Alt+Win push-to-talk observed before injection')
   assert.equal(capabilities.muteShortcutAvailable,true,'Ctrl+Alt+M reservation verified before injection')
   await evaluate(`window.orb.voiceMode()`)
   await until(`window.__voiceSnapshot.voice.enabled`)

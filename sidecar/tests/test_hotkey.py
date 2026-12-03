@@ -37,3 +37,8 @@ def test_approval_gesture_is_bound_to_displayed_card_and_requires_release_on_car
     assert observer.update('second', True, True) == 'second'
     assert observer.update('third', False, False) is None  # registration failed
     assert observer.update('third', False, True) is None
+
+
+def test_ptt_chord_is_alt_plus_either_win_key_without_ctrl_or_shift():
+    source = (Path(__file__).parents[1] / 'hotkey.py').read_text()
+    assert "chord = down(0x12) and (down(0x5B) or down(0x5C)) and not down(0x11) and not down(0x10)" in source

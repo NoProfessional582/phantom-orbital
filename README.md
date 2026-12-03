@@ -4,7 +4,7 @@
 
 Phantom Orbital Assistant is a small floating orb for Windows 11 that you talk to. It is a thin voice and text front end for an AI agent you already run: [Hermes](https://github.com/NousResearch/hermes-agent), Antigravity, Claude Code, Codex, OpenClaw, Ollama, LM Studio or any OpenAI-compatible server.
 
-- Type, hold **Ctrl+Shift+Space** to talk, or say a wake phrase ("Hey Megan").
+- Type, hold **Alt+Win** to talk, or say a wake phrase ("Hey Megan").
 - Speech recognition, wake word, speaker check and the spoken reply all run **locally**. Audio never leaves your PC; only the final transcript text goes to your agent.
 - In wake-phrase mode, after the agent answers aloud, Orbital listens for five seconds so you can follow up without the wake phrase. In push-to-talk mode it never listens until you hold the key.
 - Follow-ups keep the conversation's context on every backend until you choose **New conversation**. After a pause the orb tidies its captions, but the conversation carries on.
@@ -45,11 +45,11 @@ Orbital appears in the lower-right corner. Drag it anywhere; it remembers the sp
 ### First use
 
 1. Click **Voice** to cycle the voice mode: **Off → PTT** (push-to-talk plus spoken replies) **→ Voice** (also listens for the wake phrase) **→ Off**. Voice is always Off at startup.
-2. Optional, only if you turn on `speakerFilter`: right-click the **tray icon → Enroll voice** and read six different short sentences (2–8 seconds each) in a quiet room, holding Ctrl+Shift+Space for each one. Only a numeric voice "fingerprint" is saved, in `%APPDATA%/phantom-orbital/voice-profiles/`; the audio is discarded.
-3. Hold **Ctrl+Shift+Space**, speak, release. Or switch to **Voice** mode and say "Hey Megan, what's on my calendar?"
+2. Optional, only if you turn on `speakerFilter`: right-click the **tray icon → Enroll voice** and read six different short sentences (2–8 seconds each) in a quiet room, holding Alt+Win for each one. Only a numeric voice "fingerprint" is saved, in `%APPDATA%/phantom-orbital/voice-profiles/`; the audio is discarded.
+3. Hold **Alt+Win**, speak, release. Or switch to **Voice** mode and say "Hey Megan, what's on my calendar?"
 4. **Ctrl+Alt+M** turns voice off immediately from anywhere.
 
-In Text mode, Ctrl+Shift+Space opens the text box instead.
+Ctrl+Shift+Space opens the text box.
 
 ## Configure: `orb.config.json`
 
